@@ -1179,6 +1179,16 @@ void ai_tick(float dt, int release, float pit_vp, double clock_s, const float pl
 int ai_general_pass(float t_into_call);
 void test_fuel_step(float clock);
 
+/* ai_plugin.c: the AI's plugin point (docs/AI_PLUGIN.md). Without a plugin named in the profile, and when one cannot
+   be used, each of them does nothing. */
+void ai_plugin_start(void);
+void ai_plugin_end(void);
+void ai_plugin_add(const Bot *b);
+void ai_plugin_boot(int slot);
+/* The AI's tick begins (ai_tick): the session's clock at the tick, which the snapshots of its sub-steps are stamped
+   from (ai_plugin_substep, in ai_plugin.h). */
+void ai_plugin_tick(double clock_s);
+
 /* ai_player.c: the player's car under the AI. */
 void pl_reset(Bot *b, int pit_state, int approach, const AiPlayerService *svc, double clock);
 void pl_sync(Bot *b, float clock);

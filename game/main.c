@@ -5,6 +5,7 @@
    player leaves; and the log. The rest of the program's frame is in the main_*.c files (main_internal.h). */
 
 #include "ai.h"
+#include "ai_plugin.h"
 
 #include "apps.h"
 #include "cartool.h"
@@ -582,6 +583,7 @@ static void controls_and_sound_start(ProgramState *state) {
     controls_set_log(log_line);
     ffb_set_log(log_line);
     steering_set_log(log_line);
+    ai_plugin_set_log(log_line);
     controls_load(state->root);
     if (!ded_on()) {
         /* Config.ini's [AUTOLAUNCH] (the kiosk, spec_petits_systemes 9). */

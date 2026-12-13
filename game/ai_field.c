@@ -236,6 +236,7 @@ AiHooks g_hk;
 
 void ai_reset(void) {
     int i;
+    ai_plugin_end();
     g_hk.set = 0;
     for (i = 0; i < g_cap; i++) {
         phys_full_free(g_bot[i].car);
@@ -1320,6 +1321,7 @@ void ai_start(int player_grid, int on_grid) {
     if (!g_ai_no_player) objects_car_enter(AI_GRID_PLAYER);
     for (d = 0; d < g_count; d++) objects_car_enter(AI_GRID_FIELD + d);
     objects_car_enter(AI_GRID_SC);
+    ai_plugin_start();
 }
 
 /* Add AI (spec_menus_seance_options 2.6): the next opponent of the filter's draw joins the session in its pit's garage.
@@ -1359,6 +1361,7 @@ int ai_add(void) {
     phys_state_load(keep);
     free(keep);
     occupy_pits();
+    if (made) ai_plugin_add(&g_bot[at]);
     return made ? at : -1;
 }
 
@@ -1376,6 +1379,7 @@ void ai_boot(int index) {
     if (index < 0 || index >= g_count || !g_bytes) return;
     b = &g_bot[index];
     if (b->booted) return;
+    ai_plugin_boot(b->slot);
     b->booted = 1;
     /* Out of the running order: the ring is made again (the game resets it). */
     g_ro_head = -1;

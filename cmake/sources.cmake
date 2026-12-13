@@ -125,6 +125,7 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/ai_lines.c
   ${RFV_SRC_DIR}/ai_perf.c
   ${RFV_SRC_DIR}/ai_pits.c
+  ${RFV_SRC_DIR}/ai_plugin.c
   ${RFV_SRC_DIR}/ai_player.c
   ${RFV_SRC_DIR}/ai_reactions.c
   ${RFV_SRC_DIR}/ai_steps.c
@@ -487,6 +488,7 @@ set(RFV_NET_IDENTITY
   ${RFV_SRC_DIR}/ai_lines.c
   ${RFV_SRC_DIR}/ai_perf.c
   ${RFV_SRC_DIR}/ai_pits.c
+  ${RFV_SRC_DIR}/ai_plugin.c
   ${RFV_SRC_DIR}/ai_player.c
   ${RFV_SRC_DIR}/ai_reactions.c
   ${RFV_SRC_DIR}/ai_steps.c
@@ -496,6 +498,8 @@ set(RFV_NET_IDENTITY
   ${RFV_SRC_DIR}/ai_yellow.c
   ${RFV_SRC_DIR}/ai.h
   ${RFV_SRC_DIR}/ai_internal.h
+  ${RFV_SRC_DIR}/ai_plugin.h
+  ${RFV_SRC_DIR}/ai_plugin_abi.h
   ${RFV_SRC_DIR}/race.c
   ${RFV_SRC_DIR}/race_cameras.c
   ${RFV_SRC_DIR}/race_replay.c
