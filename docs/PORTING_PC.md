@@ -141,6 +141,8 @@ All of `plat.h` is implemented. `plat_id` = `PLAT_PC`: the whole `port.h` table 
 
 UTF-8 to UTF-16 (`CreateFileW`, `FindFirstFileW`…), `/` or `\`. A table of handles (1,024); each handle keeps its position and reads and writes through `OVERLAPPED`: `plat_pread` does not move the position, and the threads can read the same file. Read, write and delete sharing (the journal can be read during the game, rotated while it is open). `plat_dir_*` reads the whole folder at opening (`.` and `..` skipped, UTC dates). `plat_space`: `GetDiskFreeSpaceExW`.
 
+Libraries (the AI's plugin point, `docs/AI_PLUGIN.md`; `plat_lib_open`, `plat_lib_symbol`, `plat_lib_close` in `plat_pc.c`): `LoadLibraryExW` with `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`, so that what the library needs is taken from its own folder and from the system's, never from the current folder nor from the `PATH`; `GetProcAddress`; `FreeLibrary`.
+
 ### 6.4 Threads, clock, per-thread state
 
 - Win32 threads; the core asked for is a **preferred core** (`SetThreadIdealProcessor`), not a hard affinity: the scheduler knows the machine better (hybrid cores, other programs). Stack: at least 1 MiB reserved (the Vita's sizes, 32 KiB for the mixer, are too tight in x64). Priorities: sound highest, streaming above normal. Thread names (`SetThreadDescription`).

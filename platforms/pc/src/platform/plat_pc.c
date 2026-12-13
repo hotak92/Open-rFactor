@@ -638,6 +638,26 @@ void plat_mspace_free(void *ms, void *p) {
     (void)p;
 }
 
+/* ---- libraries (the AI's plugin, ai_plugin.c; docs/AI_PLUGIN.md) ---- */
+
+void *plat_lib_open(const char *path) {
+    /* What the library needs is taken from its own folder and from the system's, never from the current folder nor
+       from the PATH. */
+    wchar_t *w = pc_wide(path);
+    HMODULE lib = w ? LoadLibraryExW(w, 0, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) : 0;
+    free(w);
+    return (void *)lib;
+}
+
+void *plat_lib_symbol(void *lib, const char *name) {
+    FARPROC fn = lib ? GetProcAddress((HMODULE)lib, name) : 0;
+    return (void *)(void (*)(void))fn;
+}
+
+void plat_lib_close(void *lib) {
+    if (lib) FreeLibrary((HMODULE)lib);
+}
+
 /* ---- clock and dates ---- */
 
 long long plat_unix_time(void) {

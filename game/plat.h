@@ -163,6 +163,19 @@ const char *plat_showroom(void);
 /* Free and total bytes of the device that holds path; 0 when the system does not tell, 1 otherwise. */
 int plat_space(const char *path, uint64_t *free_bytes, uint64_t *total_bytes);
 
+/* ---- libraries ----
+   A library the program opens while it runs: the AI's plugin, one the player names in his profile (ai_plugin.c,
+   docs/AI_PLUGIN.md). The game's own code links none. */
+
+/* The library at that path (as the paths above; its full path is best: what it needs is then taken from its own folder
+   and the system's). Its handle, 0 when there is none or the machine cannot open it. A machine that loads no library
+   (the Vita) gives 0 always: the game then runs as without the plugin. */
+void *plat_lib_open(const char *path);
+/* The library's function of that name, 0 when it has none. */
+void *plat_lib_symbol(void *lib, const char *name);
+/* The library is let go; the handle is not used afterwards. */
+void plat_lib_close(void *lib);
+
 /* ---- clock and dates ---- */
 
 /* Seconds since 1970 (UTC); 0 when unknown. */
