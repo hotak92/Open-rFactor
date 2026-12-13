@@ -1,0 +1,122 @@
+# AI cars on the player's physics (the port choice `~AI Player Physics`)
+
+rFactor 1 moves its AI cars with a model of their own: one body on four wheels, the AI tyre, 2 or 3 passes of 1/80 s
+in each tick of 1/40 s (the AI object, `physics_ai.c`). The human player's car runs on the full model: the multibody
+car of its PM file, the player's tyre, steps of 1/360 s (`physics_multibody.c`). This page is about a choice of the
+port, not of the game: with `~AI Player Physics` at 1 every AI car of the field runs on the human's model, each with a
+model of its own, at the human's 360 Hz. It is off by default on both machines, and with it off nothing changes: the
+simulation is the game's to the byte (section "Off: the game's, to the byte").
+
+## What it does
+
+| | The AI object (the game's, the default) | `~AI Player Physics` at 1 |
+|---|---|---|
+| model | one body, the AI suspension and tyre | the multibody model of the car's own PM, built from its own vehicle and setup (`mb_setup`) |
+| step | 1/80 s (`AIMinPassesPerTick`), on the steps' workers | 9 steps of 1/360 s a tick, on the steps' thread, in the game's order |
+| tyre and grip | the AI tyre, the track's `AIDryGrip` / `AIWetGrip`, the driver's skill | the player's tyre (`tyre_eval`), the human's grip: no AI grip key acts on its body |
+| gearbox | the object's own box, the controller's gear requests | the player's automatic box with the auto clutch, Auto Lift and Auto Blip shifts the forward gears (the controller still asks first from neutral, neutral and reverse); the vehicle's own HDV (`SemiAutomatic`, shift times, lift and blip) does the rest |
+| controller | the stock AI | the stock AI, unchanged: its plans and tables still come from the AI constants (section "What is not in it") |
+| damage | the AI's | the player's mechanical model (wheels off, bends, wings, parts), spared as an AI car's (`g_ai_spared`); no dents drawn, nothing in the human's Incident stream |
+| wetness | the path's (`w_on`) | the path's, as the AI's (not the human's lateral table) |
+
+The safety car stays on the AI object (it is set up mid-race and parked most of the time). A car whose PM the model
+cannot run stays on the AI object too; the journal says which (below).
+
+The car is, to the physics, a car of the human's kind that is not the human's: `Car.ai_body` 0, `Car.mb` 1, and two
+new fields, `mb_id` (its model: 1 the human's, 2 and above one of the AI cars') and `ai_full` (1). Everything that is
+the human's alone (force feedback, the pad, the Starter key and its message, the pit limiter's button, Launch Control,
+ArcadeSupport's hold, the driving aids, the Incident stream) keeps to the human's car.
+
+## The choice
+
+`~AI Player Physics` (port.h; `rfvita_options.ini` / the PC's options): 0 the game's (the default on the PC), 1 on.
+
+- Read at each session's start (`race.c` `start_field`), written into each car as it is planted (`ai_field.c`
+  `plant`); nothing is read per tick.
+- **Local sessions only**: in a network session it is off whatever its value (the choice is not agreed between
+  machines, and a race on it is another race).
+- **Not on the Vita**: off whatever its value (cost, below).
+- The test word `aiphysics=1` in `autotest.txt` sets it for a run, as `workers=N` sets the workers.
+
+The journal says it, every 30 lines of the test log and at the program's end, only when the choice made a model:
+`ai physics: N cars on the player's model; models made M, freed F` (and the first PM refused, if any). At the end of a
+run every model made is freed (M = F).
+
+## How a car is stepped
+
+Each car on the player's model has its own `MbCar` (`physics_ai_full.c` makes it at the planting, frees it where the
+bot's state goes: `ai_reset`, a car planted again, the safety car's bot). The human's model `g_mb` stays where it is
+and as it is; every function of the model takes the model of the car it is given (`mb_of`).
+
+Its call is split as an AI body's, so the game's general pass is unchanged (`ai_tick.c` needs no change):
+
+1. `phys_step_ai_move`: the car's 9 steps of 1/360 s (`integrate`, its third mode); its collision pass waits.
+2. `phys_ai_pass`: at its turn in the game's order, its collision pass and the end of its call.
+
+A car parked (engine stopped, brake at 1, nothing since its last call, at rest) takes no step, as the AI object
+sleeps: a field in its garages costs nothing.
+
+These calls run inside the human's call (the general pass, every 9th step of the human's car). What the human's call
+keeps in the physics' globals and a nested call would rewrite (the aid levels, the gearbox's profile of the call, the
+human's Repeat Shifts, Hold Clutch On Start, Pitcrew Push and Auto Reverse, the brake wear's factor, the instant of
+the human's collision pass, the player's tyre lanes) is kept when the tick begins
+and put back when it ends (`full_keep`, `full_restore`). With the choice off the tick touches none of it and the same
+values go back.
+
+## The step hook (for an external driver)
+
+`phys_set_step_hook` (physics.h) sets one hook, called at each step of 1/360 s of every car on the player's model, on
+the steps' thread, the car loaded:
+
+```c
+typedef struct PhysStepHook {
+    void (*before)(void *ctx, int id, PhysInput *in, double t); /* the controls of this step */
+    void (*after)(void *ctx, int id, double t);                 /* the step done: read only */
+    void *ctx;
+} PhysStepHook;
+void phys_set_step_hook(const PhysStepHook *hook); /* 0 clears it */
+int phys_full_id(const void *car);                 /* the id of a car's saved state */
+```
+
+- `before` gets a copy of the call's commands to change: `steer` (-1 to 1 of the AI's lock), `throttle`, `brake`
+  (0 to 1), `handbrake`. A hook that changes nothing changes nothing.
+- `after` is a read-only moment: the `phys_*` readers of the loaded car read the car at the step's end.
+- `id` is the car's model id (above 1, never 0 for such a car; `phys_full_id` gives it from a bot's saved state); `t`
+  the model's clock, seconds.
+- The hook allocates nothing, draws nothing and touches only the car it is given: the simulation stays the same byte
+  for byte whatever the thread count. Without a hook (the default) nothing is called.
+
+## What is not in it
+
+- **The controller's belief.** The stock AI plans with the AI object's tables (`AIGripMult`, the AI tyre, skill),
+  while its car now runs the player's tyre. Its margins (Brake_Power 0.98, Brake_Grip 0.9725, Corner_Grip 0.97) may
+  or may not cover the difference: to be measured per vehicle. The grip keys could later calibrate the controller.
+- **The controller's other reads** answer as for a full-model car: wear and the player's slow quantities are the
+  player's; what the controller reads of an object's last pass is given from the full model: the brake's ceiling
+  (`phys_ai_brake_max`) from the player tyre's force ceiling, the engine's torque parts (`phys_ai_hold`) from the
+  object's table at the engine's speed. The AI's own warm-up (`ai_theta`), the brake glow (`phys_ai_discs`) and the
+  mechanical damage level the controller reads to pit (`phys_ai_mech`) are not mapped from the full model yet.
+- **The replays and the re-simulation**: the model is not in the replay (as for the human's car); the re-simulation's
+  copy (`physrp_names.h`) has the new names.
+- **Per class**: all the AI cars or none, in this version.
+
+## Cost
+
+One car on the player's model costs about what the human's car costs. Measured (rfpc.exe under Wine on one PC,
+headless, unthrottled, Brianza_JR, OWChallenge06, 3 AI cars, 2 workers, 60,000 frames, the journal's `perf drive:`
+lines while the field raced): the AI's share of the steps 0.44 to 0.45 ms a frame of 1/60 s on, 0.13 to 0.15 ms off,
+so about 0.10 ms per car per frame: 6 ms per car per second of race, 0.15 ms per car per tick of 1/40 s. `prof phys:`
+counts 24 steps a frame (the human's 6 and 6 for each car: 360 Hz). Parked after the flag, the cars cost nothing more
+than the AI object's (0.04 ms a frame, on and off). A field of a dozen cars fits a PC's frame; a full field does not,
+and the Vita cannot carry one such car per step budget (the human's physics alone is 1.5 ms per step on its
+Cortex-A9).
+
+Memory: one `MbCar` per car, about 282 KB on the PC (185 KB in the Vita's float).
+
+## Off: the game's, to the byte
+
+With the choice at 0 (the default) no AI car is ever flagged, no model is made, and every new branch is false; the
+human's model is the same object at the same address and every operation on it is the same. The port's choices line of
+the journal gains `AI Player Physics=0`; nothing else of the log changes. The proof is the project's own: the physics
+bench's 32 outputs identical in both precisions, and the smoke's `sim` lines identical with 0, 2 and 8 workers and in
+the rain, against `main`.
