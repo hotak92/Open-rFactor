@@ -1185,9 +1185,9 @@ void ai_plugin_start(void);
 void ai_plugin_end(void);
 void ai_plugin_add(const Bot *b);
 void ai_plugin_boot(int slot);
-/* The AI's tick begins (ai_tick): the session's clock at the tick and its length, which the snapshots of its sub-steps
-   are stamped from (the physics' step hook, ai_plugin.c). */
-void ai_plugin_tick(double clock_s, float dt);
+/* The AI's pass of a tick begins (ai_tick): the session's clock at the tick, which the snapshots of the steps run in
+   that pass take their session_time from (ai_plugin.c). */
+void ai_plugin_tick(double clock_s);
 
 /* ai_player.c: the player's car under the AI. */
 void pl_reset(Bot *b, int pit_state, int approach, const AiPlayerService *svc, double clock);

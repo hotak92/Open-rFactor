@@ -98,9 +98,9 @@ cameras and the effects read the state the steps left.
   `tools/simscan.py` checks it).
 - **A plugin of the AI.** A library the player names in his profile (`ai_plugin.c`, [AI_PLUGIN.md](AI_PLUGIN.md))
   is told each AI car of the field and, while the AI cars run on the player's full model (`~AI Player Physics`,
-  [AI_PLAYER_PHYSICS.md](AI_PLAYER_PHYSICS.md)), a car's state after each of its steps of 1/360 s: the plugin point
-  sets the physics' step hook (`phys_set_step_hook`) for the session, called on the thread that runs the steps, one car
-  at a time. It receives only, so a step's result is the same with or without it; without a plugin named, or when one
+  [AI_PLAYER_PHYSICS.md](AI_PLAYER_PHYSICS.md)), a car's state after each of its steps of 1/360 s, numbered by the
+  car's steps and stamped with its physics time: the plugin point sets the physics' step hook (`phys_set_step_hook`)
+  for the session, called on the thread that runs the steps, one car at a time. It receives only, so a step's result is the same with or without it; without a plugin named, or when one
   cannot be used, nothing of it runs.
 - **The same numbers everywhere.** The simulation's mathematics go through `simmath.h` (PORTING "Mathematical
   functions of the simulation"), its random draws through `gamerand.h` (PORTING "The game's random generator"), and

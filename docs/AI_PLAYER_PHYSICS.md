@@ -98,10 +98,11 @@ int phys_full_id(const void *car);                 /* the id of a car's saved st
   dividers of those 360 steps a second. The 9 steps of one call are no unit of the hook: it is called once a step.
 - The hook allocates nothing, draws nothing and touches only the car it is given: the simulation stays the same byte
   for byte whatever the thread count. Without a hook (the default) nothing is called.
-- **Its user: the AI's plugin point** ([AI_PLUGIN.md](AI_PLUGIN.md), "The sub-steps"). A plugin the player names in his
-  profile and that asks for the sub-steps has the hook set for a session run with this choice on: it receives each
-  car's state after each of its steps, stamped with the step's place in the AI's tick (9 a tick). Without this choice
-  a plugin receives no sub-steps (it is told the sessions and their cars only).
+- **Its user: the AI's plugin point** ([AI_PLUGIN.md](AI_PLUGIN.md), "The steps"). A plugin the player names in his
+  profile and that asks for the steps has the hook set for a session run with this choice on: it receives each car's
+  state after each of its steps, numbered by the car's steps from its first of the session and stamped with its
+  physics time (360 a second). Without this choice a plugin receives no steps (it is told the sessions and their cars
+  only).
 
 ## The controller plans on the player's tyre
 

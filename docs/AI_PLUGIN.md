@@ -2,15 +2,16 @@
 
 The AI's plugin point hands what the AI cars are doing to a program outside the engine: a library of the machine (a DLL
 on the PC) that the player names in his profile. It is for an external driver, a recorder, a tool that studies the
-field. The plugin **receives**: each session's AI cars, and what each of them is **after each step of its physics**,
-step by step (1/360 s on the player's full model), with the time and the rate of that physics. It gives nothing back:
-the AI is the port's own, the controls of a car are reserved for a later version (below), and without a plugin named in
-the profile, or when one cannot be loaded or fails, the game runs exactly as without the plugin point.
+field. The plugin **receives**: each session's AI cars, and what each of them is **after each step of its physics**
+(1/360 s of physics time on the player's full model), each snapshot numbered by the car's steps and stamped with its
+physics time and rate and with the session's clock. It gives nothing back: the AI is the port's own, the controls of a car are reserved for a later
+version (below), and without a plugin named in the profile, or when one cannot be loaded or fails, the game runs
+exactly as without the plugin point.
 
-**The sub-steps need AI Player Physics.** The steps a plugin receives are those of the AI cars on the player's full
-model, which the port choice `~AI Player Physics` puts them on ([AI_PLAYER_PHYSICS.md](AI_PLAYER_PHYSICS.md)). With
-the choice off (the default), and in a network session, where it is always off, the AI cars run on the AI's own model,
-which has no sub-steps: a plugin is then told the sessions and their cars only, and the log says so once a session
+**The steps need AI Player Physics.** The steps a plugin receives are those of the AI cars on the player's full model,
+which the port choice `~AI Player Physics` puts them on ([AI_PLAYER_PHYSICS.md](AI_PLAYER_PHYSICS.md)). With the choice
+off (the default), and in a network session, where it is always off, the AI cars run on the AI's own model, whose
+passes are not handed: a plugin is then told the sessions and their cars only, and the log says so once a session
 (below). The plugin is loaded all the same: it is not refused.
 
 The code is `game/ai_plugin.c`; the interface a plugin is written against is `game/ai_plugin_abi.h`, one header that
@@ -50,9 +51,8 @@ if it is not the one already loaded, and checks it:
 Then the session begins for the plugin (`ai_plugin_session_begin`), which answers with its instance and what it will
 use (**the capabilities**): a plugin asks only for what the engine does, and it exports the call that goes with what it
 asks for. The AI cars of the field are told to it (`ai_plugin_car_add`), then each one added with **Add AI**; one
-booted is told gone (`ai_plugin_car_remove`). Wherever the physics of an AI car is **stepped in sub-steps** (the
-player's full model), the car's state is handed to the plugin after each sub-step
-(`ai_plugin_car_substep`: below, "The sub-steps"). At the session's end (`ai_plugin_session_end`, where the game leaves
+booted is told gone (`ai_plugin_car_remove`). While an AI car runs on **the player's full model**, its state is handed
+to the plugin after each step of its physics (`ai_plugin_car_step`: below, "The steps"). At the session's end (`ai_plugin_session_end`, where the game leaves
 the session) the plugin's instance is let go; the library stays loaded for the next one, and a plugin may keep from
 session to session what it learnt.
 
@@ -77,8 +77,8 @@ The lines of the plugin point in `log.txt` all begin with `ai plugin: `:
 | `ai plugin: <path>: session <n> not begun: the plugin did not take it` | `ai_plugin_session_begin` answered otherwise than 0 |
 | `ai plugin: <path>: session <n> not begun: its answer is not a whole AiPluginInstance` | it answered 0 without writing the instance |
 | `ai plugin: <path>: session <n> not begun: the plugin asks for what this engine does not do; the AI stays the port's own` | a capability the engine has not |
-| `ai plugin: <path>: session <n> not begun: the plugin asks for the sub-steps and has not the call that takes them` | `AI_PLUGIN_CAP_SUBSTEP` without `ai_plugin_car_substep` |
-| `ai plugin: <path>: session <n>: no sub-steps: the AI cars are not on the player's physics (~AI Player Physics off); the plugin is told the session and its cars only` | the plugin asks for the sub-steps and the session runs without `~AI Player Physics` |
+| `ai plugin: <path>: session <n> not begun: the plugin asks for the steps and has not the call that takes them` | `AI_PLUGIN_CAP_STEP` without `ai_plugin_car_step` |
+| `ai plugin: <path>: session <n>: no steps: the AI cars are not on the player's physics (~AI Player Physics off); the plugin is told the session and its cars only` | the plugin asks for the steps and the session runs without `~AI Player Physics` |
 | `ai plugin: <name>: car <slot>: <what> (<n>): nothing more is asked of the plugin in this session; the AI stays the port's own` | a failure during the session |
 
 A plugin's own lines, written with `AiPluginHost.log_line`, come under the same `ai plugin: ` and say their author
@@ -94,7 +94,7 @@ All of it is in `game/ai_plugin_abi.h`, said field by field. In short:
 | `ai_plugin_session_begin` | what the engine is (`AiPluginHost`: its capabilities, the most cars a session holds, the log folder, the log function) and the session (`AiPluginSession`: its number, 1 for the first of the run); answers its instance and the capabilities it will use |
 | `ai_plugin_car_add` | the car (`AiPluginCar`): its **slot**, its id for the whole session (1 + the order the AI cars were added; the player's car is 0); the engine's number of its physics definition, the same for two cars of one vehicle with the same upgrades; its `.VEH`; its upgrade code |
 | `ai_plugin_car_remove` | the slot of the car that left |
-| `ai_plugin_car_substep` | the car's state after one step of its physics (`AiPluginSnapshot`): its slot; the session's clock at the end of the step, the step's length and the physics' steps a second; which sub-step of the AI's tick it is; its position, its three axes in the world, its velocity in the world; its velocity and its angular velocity in its own axes; its mean acceleration over the step; the engine's rpm and the gear; and per wheel (`AiPluginWheel`, left front, right front, left rear, right rear) the spin, the load, the rolling radius, the road wheel's angle, the tread's temperature, the slip angle's sine, the side force, the suspension's compression and the ground under the tyre |
+| `ai_plugin_car_step` | the car's state after one step of its physics (`AiPluginSnapshot`): its slot; the physics' steps a second; the car's step, numbered from 1 in the session; its physics time at the end of the step, the session's clock then and the step's length; its position, its three axes in the world, its velocity in the world; its velocity and its angular velocity in its own axes; the body's acceleration as the physics keeps it; the engine's rpm and the gear; and per wheel (`AiPluginWheel`, left front, right front, left rear, right rear) the spin, the load, the rolling radius, the road wheel's angle, the tread's temperature, the slip angle's sine, the side force, the suspension's compression and the ground under the tyre |
 | `ai_plugin_session_end` | nothing: the plugin's instance lets go |
 
 The numbers are the engine's own, in SI units: metres, seconds, radians, newtons, degrees Celsius. The world is the
@@ -102,44 +102,60 @@ track's, **y up**; the car's axes are **x left, y up, z rear**. Every text and e
 the call only: a plugin copies what it keeps. A snapshot is a copy: nothing in it is the engine's memory. The calls
 never overlap.
 
-## The sub-steps
+## The steps
 
 An AI car on the player's full model (`~AI Player Physics`, [AI_PLAYER_PHYSICS.md](AI_PLAYER_PHYSICS.md)) is stepped
-9 times a tick of 1/40 s, 1/360 s at a time, and the physics calls a hook at each of those steps (`phys_set_step_hook`,
+1/360 s of physics time at a time, and the physics calls a hook at each of those steps (`phys_set_step_hook`,
 `physics.h`: AI_PLAYER_PHYSICS.md, "The step hook"). The plugin point sets that hook for a session when the plugin
-asks for the sub-steps and the session runs with the choice on, and clears it at the session's end and when the
-plugin fails; otherwise the hook stays 0 and the physics calls nothing. The physics stays generic: what a plugin
-receives is made in `ai_plugin.c`, from what the hook gives, a model's id and the model's clock.
+asks for the steps and the session runs with the choice on, and clears it at the session's end and when the plugin
+fails; otherwise the hook stays 0 and the physics calls nothing. The physics stays generic: what a plugin receives is
+made in `ai_plugin.c`, from what the hook gives, a model's id and the car's physics clock.
 
 - **The car.** The hook names the car by its model's id (`phys_full_id`). As each car is told to the plugin, its id is
   put in a small table of the plugin point (more than twice the field's size, the id's low bits its place), taken out
   when the car leaves: a step finds its car there without a search. A car that is not in it, the player's car under
   the AI or a car still being planted, is not told.
-- **Where the step is in the tick, without counting.** Before each step the hook notes the model's clock, and the
-  first step of a car in the AI's tick marks the start of its call. After the step, h is the clock's advance over the
-  step; the tick of dt (`ai_tick`) holds `substeps` = dt / h steps (9), and the step is `substep` k of them, k + 1 =
-  (clock - the call's start) / h, each to the nearest whole. The snapshot's `dt` is the physics' own step, the tick's
-  dt / `substeps` (1/360 s, the float the physics steps by), and its `clock` the session's at the step's end: the
-  tick's clock plus k + 1 steps.
+- **The step's number, from the clock.** Before the car's first step since it was told, the plugin point notes the
+  car's physics clock: its zero for the session. After each step, h is the clock's advance over the step,
+  `physics_hz` the whole number nearest 1 / h (360), and `step` the car's steps since its zero, (clock - zero) / h to
+  the nearest whole. Nothing is counted: the number is the physics clock's own. `physics_time` is `step` /
+  `physics_hz`, in double, and `dt` is 1 / `physics_hz` as a float; `step` x `dt` gives `physics_time` to the float's
+  rounding of `dt` (2^-24 of it), so a plugin that wants the time exact divides by `physics_hz`. The model's own clock
+  keeps to the same steps within a part in 10^7.
+- **The session's clock, for all the cars.** `session_time` is the session's clock at the end of the step, the one
+  time base the cars share. The engine runs a car's steps in the stock AI's pass, once per tick of 1/40 s, 9 to a
+  call (AI_PLAYER_PHYSICS.md, "How a car is stepped"); before the car's first step in a pass the plugin point notes
+  its physics clock as the call's start, and after each step `session_time` is the session's clock at the pass's tick
+  (`ai_tick`) plus the call's steps so far, (clock - the call's start) / h to the nearest whole, over `physics_hz`.
+  Nothing is counted here either. Two cars at the same step of the same pass have the same `session_time`. While a
+  car runs, `session_time` - `physics_time` stays the same, the session's time at the car's zero, to within the
+  session clock's own rounding (17 µs over a race of 331 s in the smoke run). It grows by the time the car spends
+  parked, when `physics_time` stops and the session goes on.
+- **One snapshot a step, in order.** A car that is stepped has one snapshot per step: `step` 1 at the end of its first
+  step since it was told, then one more each time, never skipped nor repeated. A car that is not stepped has none and
+  its count waits: a car parked in its garage or on its grid slot, engine off and at rest, takes no step
+  (AI_PLAYER_PHYSICS.md, "How a car is stepped"), and its `physics_time` stands still with it. It is the car's
+  physics time, not the session's clock. A car whose PM the player's model cannot run stays on the AI's model and has
+  none. A step of no length (a call of 0 s) moves nothing and gives no snapshot.
 - **After the step, read only.** The snapshot is taken after the step, the car being the loaded one as the step left
   it, by the functions of the physics that write nothing: never by `phys_wheels`, which on the player's full model
   takes the model into the car (`phys_steer_angles` gives the road wheels' angles instead). The hook before the step
   hands the controls back as they are. So a plugin that receives changes nothing, and the race is the same with or
   without it, byte for byte. The calls come on the thread that runs the simulation's steps, one car at a time, in the
   game's order of the cars: the same calls whatever the number of workers.
-- **A car that is not stepped** has none: a car parked in its garage or on its grid slot, engine off and at rest,
-  takes no step (AI_PLAYER_PHYSICS.md, "How a car is stepped"), and a car whose PM the player's model cannot run stays
-  on the AI's model. A car that is stepped has exactly `substeps` snapshots a tick, `substep` 0 to 8 in order.
-- **The acceleration** of a snapshot is the one the physics keeps for the car: the body's at the end of its last
-  whole call (the last tick), not of the sub-step. A plugin that wants it per sub-step takes the change of `velocity`
-  between two snapshots.
+- **The acceleration** of a snapshot is the one the physics keeps for the car: the body's at the end of the last call
+  that ran its steps. The engine runs a car's steps where it ran its AI object, 9 to a call inside the stock AI's pass
+  of 1/40 s (AI_PLAYER_PHYSICS.md, "How a car is stepped"), so this one changes every 9th step. A plugin that wants it
+  at each step takes the change of `velocity` between two snapshots.
 
-**The rates.** A snapshot is stamped with the physics' own: `dt`, `physics_hz` (360 on the player's full model) and the
-session's clock. An external driver that plans and drives at lower rates takes them as whole dividers of that step
-(180, 45, 15 a second): `substep` and `substeps` say where the step is in the AI's tick (9 sub-steps of 1/360 s in a
-tick of 1/40 s), so a divider is a choice of sub-steps, not a count kept by the plugin.
+**The rates.** A snapshot is stamped with the physics' own: `step`, `physics_time`, `dt` and `physics_hz` (360 on the
+player's full model), and with `session_time`. An external driver works in those steps and that time. It plans and
+drives at whole dividers of the physics' rate (180, 45 and 15 a second are every 2nd, 8th and 24th step), and picks its
+steps by `step` itself, not by a count of its own; it places the other cars in time (traffic, gaps) by `session_time`,
+the clock they all share. The stock AI's tick of 1/40 s is the stock controller's rate of decision and where the
+engine runs the steps; it is no unit of the snapshots.
 
-**The controls**, to come. Before each sub-step, the plugin would give the car's controls (`AiPluginControl`: steer,
+**The controls**, to come. Before each step, the plugin would give the car's controls (`AiPluginControl`: steer,
 throttle, brake, clutch, gear, each given or held) through `ai_plugin_car_control`. They are in the interface now,
 **reserved**: no engine offers `AI_PLUGIN_CAP_CONTROL`, the call is never made, and a plugin that asks for the
 capability is refused in one line. Enabling them will be no change of the interface.
@@ -153,15 +169,16 @@ plugin of version 1 whose structures are the size of its own, and no other.
 
 The **capabilities** say what a plugin point does: the engine which it has (`AiPluginHost.capabilities`), a plugin
 which it will use (`AiPluginInstance.capabilities`), which must be a part of the engine's. Today there are two bits:
-`AI_PLUGIN_CAP_SUBSTEP`, the snapshots after each sub-step, and `AI_PLUGIN_CAP_CONTROL`, reserved. A plugin that asks
+`AI_PLUGIN_CAP_STEP`, the snapshots after each step, and `AI_PLUGIN_CAP_CONTROL`, reserved. A plugin that asks
 for neither is told the sessions and their cars only.
 
 ## The example plugin
 
 `tools/aiplugin/example.c` is the smallest plugin there is, and a check of the plugin point. It asks for the snapshots
 and gives nothing back: it **writes every snapshot** it receives in a CSV file of the folder the player gave, and at
-the end of each session **a line per car in `log.txt`**: how many snapshots came for it, between which clocks, and how
-many times it was not stepped between two (a car parked is not).
+the end of each session **a line per car in `log.txt`**: how many snapshots came for it, from which of its steps to
+which, at what physics times, and its breaks, the snapshots whose `step` is not the last one's plus one (none: the
+plugin point's promise).
 
 ```
 python -I tools/aiplugin/build.py
@@ -179,14 +196,24 @@ To see it at work:
 ```
 ai plugin: ai plugin example: session 1 begun: every snapshot goes to ai_plugin_example.csv of the log folder
 ai plugin: C:\...\ai_plugin_example.dll: session 1 begun: the plugin receives, the AI stays the port's own
-ai plugin: C:\...\ai_plugin_example.dll: session 1: no sub-steps: the AI cars are not on the player's physics (~AI Player Physics off); the plugin is told the session and its cars only
-ai plugin: ai plugin example: session 1, car 1 (r_Trainer10.veh): 0 snapshots from 0.00 s to 0.00 s, 0 gaps
+ai plugin: C:\...\ai_plugin_example.dll: session 1: no steps: the AI cars are not on the player's physics (~AI Player Physics off); the plugin is told the session and its cars only
+ai plugin: ai plugin example: session 1, car 1 (r_Trainer10.veh): 0 snapshots
 ai plugin: ai plugin example: session 1 ended: 0 snapshots of the cars told, 0 written to the CSV
 ```
 
-With the choice on there is no `no sub-steps` line, and the counts are the proof of the point: a car has one snapshot
-for each of its steps while it was stepped, 9 a tick of 1/40 s (a car that ran a whole session has the session's
-steps' worth), and the CSV has as many lines. **The race is the same**: the plugin receives and gives nothing, so with
-or without it the "sim" lines of two runs (`tools/smoke.py`) are identical byte for byte (`tools/simlog_diff.py`), as
-they are with no plugin named, against a build without the plugin point, the choice on as off.
+With the choice on there is no `no steps` line, and the counts are the proof of the point: a car has one snapshot for
+each of its steps, numbered from 1 to its last without a break, 360 for each second of physics it ran, and the CSV has
+as many lines. At a session's end:
+
+```
+ai plugin: ai plugin example: session <n>, car <slot> (<vehicle>.veh): <n> snapshots, its steps 1 to <n> (0.0028 s to <t> s of its physics), 0 breaks
+```
+
+In the race of a smoke run (`tools/smoke.py`'s words, 20,000 frames), each of the three cars has 119,142 snapshots in
+the CSV, its steps 1 to 119,142 and its physics time 1/360 s to 330.95 s and its `session_time` 1.5778 s to 332.5250 s, the same values for the three cars
+at each pass, the same file at 0, 2 and 8 workers.
+
+**The race is the same**: the plugin receives and gives nothing, so with or without it the "sim" lines of two runs
+(`tools/smoke.py`) are identical byte for byte (`tools/simlog_diff.py`), as they are with no plugin named, against a
+build without the plugin point, the choice on as off.
 `docs/CONTRIBUTING.md`, "Building and checking", says how the two runs are made.

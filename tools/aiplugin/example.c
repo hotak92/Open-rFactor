@@ -3,13 +3,13 @@
 /* The example plugin of the AI's plugin point (docs/AI_PLUGIN.md): the smallest plugin there is, and a check of the
    plugin point. It writes every snapshot it receives in a CSV file of the folder the player gives it (External AI
    Plugin Log), and at the end of each session a line per car in the engine's log: how many snapshots came for it,
-   between which clocks, and how many times it was not stepped between two (a car parked is not). It computes nothing
-   and gives nothing back: it asks for no control, and no engine offers one in this version of the interface.
+   between which of its steps and physics times, and how many times the step's number did not follow the last one's
+   (never, the plugin point's promise). It computes nothing and gives nothing back: it asks for no control, and no
+   engine offers one in this version of the interface.
    Built by build.py; it needs game/ai_plugin_abi.h and nothing of the engine. */
 
 #include "ai_plugin_abi.h"
 
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,9 +23,9 @@ typedef struct ExampleCar {
     int32_t slot;            /* 0: no car of this slot was told */
     char vehicle_file[EXAMPLE_FILE_CAP];
     uint32_t snapshots;
-    uint32_t gaps;           /* the times the car was not stepped between two snapshots */
-    double first, last;      /* the session's clock at its first and its last snapshot */
-    float dt;                /* the length of the step at its last snapshot */
+    uint32_t breaks;         /* the snapshots whose step is not the last one's + 1 */
+    uint64_t first, last;    /* the step of its first and of its last snapshot */
+    double first_time, last_time; /* their physics times */
 } ExampleCar;
 
 typedef struct Example {
@@ -56,9 +56,10 @@ static int csv_open(Example *e, const char *dir) {
     /* Windows opens an append stream at position 0 even when it has bytes: seek, or each session writes a header. */
     fseek(e->csv, 0, SEEK_END);
     if (ftell(e->csv) > 0) return 1;
-    /* One line per snapshot: its stamps, then the whole of it. The rotation's nine are the car's three axes in the
-       world (ax, ay, az, then the next); gx, gy, gz is the acceleration; hz the physics' steps a second. */
-    fputs("session,slot,clock,dt,hz,substep,substeps,x,y,z,ax,ay,az,bx,by,bz,cx,cy,cz,vx,vy,vz,lvx,lvy,lvz,", e->csv);
+    /* One line per snapshot: its stamps, then the whole of it. step is the car's step, time its physics time at the
+       step's end, session the session's clock then, hz the physics' steps a second. The rotation's nine are the car's three axes in the world (ax, ay,
+       az, then the next); gx, gy, gz is the acceleration. */
+    fputs("session,slot,step,time,session_time,dt,hz,x,y,z,ax,ay,az,bx,by,bz,cx,cy,cz,vx,vy,vz,lvx,lvy,lvz,", e->csv);
     fputs("wx,wy,wz,gx,gy,gz,rpm,gear,", e->csv);
     fputs("w0_spin,w0_load,w0_radius,w0_steer,w0_tread,w0_slip,w0_lat,w0_defl,w0_surface,", e->csv);
     fputs("w1_spin,w1_load,w1_radius,w1_steer,w1_tread,w1_slip,w1_lat,w1_defl,w1_surface,", e->csv);
@@ -71,8 +72,8 @@ static int csv_open(Example *e, const char *dir) {
 static void csv_write(Example *e, const AiPluginSnapshot *s) {
     FILE *f = e->csv;
     int k;
-    fprintf(f, "%u,%d,%.17g,%.9g,%.9g,%u,%u", e->session, s->slot, s->clock, (double)s->dt, (double)s->physics_hz,
-            s->substep, s->substeps);
+    fprintf(f, "%u,%d,%llu,%.17g,%.17g,%.9g,%u", e->session, s->slot, (unsigned long long)s->step, s->physics_time,
+            s->session_time, (double)s->dt, s->physics_hz);
     for (k = 0; k < 3; k++) fprintf(f, ",%.9g", (double)s->position[k]);
     for (k = 0; k < 9; k++) fprintf(f, ",%.9g", (double)s->rotation[k]);
     for (k = 0; k < 3; k++) fprintf(f, ",%.9g", (double)s->velocity[k]);
@@ -117,7 +118,7 @@ AI_PLUGIN_EXPORT int ai_plugin_session_begin(const AiPluginHost *host, const AiP
     /* The rule of the sizes (ai_plugin_abi.h): a host or a session smaller than what I know is not taken, and its log
        function may not be there: nothing can be said. */
     if (host->struct_size < sizeof(AiPluginHost) || session->struct_size < sizeof(AiPluginSession)) return 1;
-    if (!(host->capabilities & AI_PLUGIN_CAP_SUBSTEP)) {
+    if (!(host->capabilities & AI_PLUGIN_CAP_STEP)) {
         host->log_line(EXAMPLE_NAME ": this engine's plugin point does not hand the cars' steps: not taken");
         return 1;
     }
@@ -132,7 +133,7 @@ AI_PLUGIN_EXPORT int ai_plugin_session_begin(const AiPluginHost *host, const AiP
     memset(instance, 0, sizeof(*instance));
     instance->struct_size = (uint32_t)sizeof(*instance);
     instance->abi_version = AI_PLUGIN_ABI_VERSION;
-    instance->capabilities = AI_PLUGIN_CAP_SUBSTEP;
+    instance->capabilities = AI_PLUGIN_CAP_STEP;
     instance->plugin = e;
     snprintf(line, sizeof(line), EXAMPLE_NAME ": session %u begun: %s", session->id,
              e->csv ? "every snapshot goes to ai_plugin_example.csv of the log folder" :
@@ -167,17 +168,20 @@ AI_PLUGIN_EXPORT int ai_plugin_car_remove(void *plugin, int32_t slot) {
     return AI_PLUGIN_OK;
 }
 
-AI_PLUGIN_EXPORT int ai_plugin_car_substep(void *plugin, const AiPluginSnapshot *s) {
+AI_PLUGIN_EXPORT int ai_plugin_car_step(void *plugin, const AiPluginSnapshot *s) {
     Example *e = plugin;
     ExampleCar *c = s->struct_size < sizeof(AiPluginSnapshot) ? 0 : car_by_slot(e, s->slot);
     if (!c || !c->slot) {
         e->beyond++;
         return AI_PLUGIN_OK;
     }
-    if (c->snapshots && fabs(s->clock - c->last - c->dt) > 0.5 * c->dt) c->gaps++;
-    if (!c->snapshots) c->first = s->clock;
-    c->last = s->clock;
-    c->dt = s->dt;
+    if (s->step != (c->snapshots ? c->last + 1 : 1)) c->breaks++;
+    if (!c->snapshots) {
+        c->first = s->step;
+        c->first_time = s->physics_time;
+    }
+    c->last = s->step;
+    c->last_time = s->physics_time;
     c->snapshots++;
     if (e->csv) csv_write(e, s);
     return AI_PLUGIN_OK;
@@ -192,9 +196,15 @@ AI_PLUGIN_EXPORT int ai_plugin_session_end(void *plugin) {
         const ExampleCar *c = &e->cars[slot];
         if (!c->slot) continue;
         total += c->snapshots;
-        snprintf(line, sizeof(line),
-                 EXAMPLE_NAME ": session %u, car %d (%s): %u snapshots from %.2f s to %.2f s, %u gaps",
-                 e->session, c->slot, c->vehicle_file, c->snapshots, c->first, c->last, c->gaps);
+        if (!c->snapshots)
+            snprintf(line, sizeof(line), EXAMPLE_NAME ": session %u, car %d (%s): 0 snapshots", e->session, c->slot,
+                     c->vehicle_file);
+        else
+            snprintf(line, sizeof(line),
+                     EXAMPLE_NAME ": session %u, car %d (%s): %u snapshots, its steps %llu to %llu (%.4f s to %.4f s "
+                     "of its physics), %u breaks", e->session, c->slot, c->vehicle_file, c->snapshots,
+                     (unsigned long long)c->first, (unsigned long long)c->last, c->first_time, c->last_time,
+                     c->breaks);
         e->log_line(line);
     }
     snprintf(line, sizeof(line),

@@ -9,12 +9,13 @@
    the same for C and C++.
 
    What a plugin is given today: each session's AI cars, and the state of a car **after each step of its physics** while
-   its model is stepped in sub-steps (the player's full model, 1/360 s). The controls of a car, which a plugin would
-   give back before each sub-step, are reserved (AiPluginControl): no engine offers them in this version, and nothing of
-   what a plugin computes goes back to the game.
+   it runs on the player's full model (steps of 1/360 s of physics time), each snapshot numbered by the car's steps and
+   stamped with its physics time and the session's clock. The controls of a car, which a plugin would give back before each step, are reserved
+   (AiPluginControl): no engine offers them in this version, and nothing of what a plugin computes goes back to the
+   game.
 
    The calls never overlap: a session begins where it is loaded and ends where it is left; the cars are told, and their
-   sub-steps handed, from the thread that runs the simulation's steps.
+   steps handed, from the thread that runs the simulation's steps.
 
    The rule of the sizes. Every structure begins with its size in bytes and the number of the interface it was written
    for (struct_size, abi_version). A later version adds what it needs at the end of a structure, never between two
@@ -48,10 +49,10 @@ extern "C" {
    not do is refused. A plugin that asks for a capability exports the call that goes with it. A later one takes the
    next bit. */
 enum AiPluginCap {
-    AI_PLUGIN_CAP_SUBSTEP = 1u << 0, /* ai_plugin_car_substep: a car's state after each step of its physics. It comes
-                                        for the cars on the player's full model, stepped 1/360 s at a time: none in a
+    AI_PLUGIN_CAP_STEP = 1u << 0,    /* ai_plugin_car_step: a car's state after each step of its physics. It comes for
+                                        the cars on the player's full model, stepped 1/360 s at a time: none in a
                                         session without ~AI Player Physics (docs/AI_PLAYER_PHYSICS.md) */
-    AI_PLUGIN_CAP_CONTROL = 1u << 1  /* ai_plugin_car_control: the controls before each sub-step. Reserved: no engine
+    AI_PLUGIN_CAP_CONTROL = 1u << 1  /* ai_plugin_car_control: the controls before each step. Reserved: no engine
                                         offers it in this version */
 };
 
@@ -136,18 +137,23 @@ typedef struct AiPluginWheel {
     int32_t reserved;
 } AiPluginWheel;
 
-/* An AI car's state after one step of its physics (ai_plugin_car_substep): a copy, nothing in it is the engine's own
-   memory. It comes for the cars whose model is stepped in sub-steps (the player's full model); a car on the AI's own
-   model has none. */
+/* An AI car's state after one step of its physics (ai_plugin_car_step): a copy, nothing in it is the engine's own
+   memory. It comes for the cars on the player's full model, one per step of physics; a car on the AI's own model has
+   none. Its time is the car's physics time, counted in its steps (docs/AI_PLUGIN.md, "The steps"). */
 typedef struct AiPluginSnapshot {
     uint32_t struct_size;       /* sizeof(AiPluginSnapshot) */
     uint32_t abi_version;       /* AI_PLUGIN_ABI_VERSION */
     int32_t slot;               /* the car's slot (AiPluginCar.slot) */
-    double clock;               /* s: the session's clock at the end of the step */
-    float dt;                   /* s: the step's length */
-    float physics_hz;           /* the car's physics' steps a second: 1 / dt */
-    uint32_t substep;           /* the step's number in the AI's tick, from 0 */
-    uint32_t substeps;          /* how many steps the AI's tick holds */
+    uint32_t physics_hz;        /* the car's physics' steps a second, a whole number: 360 on the player's full model */
+    /* The car's steps in the session: 1 at the end of its first step, then one more at each, never skipped nor
+       repeated. A car not stepped (parked) adds none: the count is its physics', not the session's clock. */
+    uint64_t step;
+    double physics_time;        /* s: the car's physics time at the end of the step, step / physics_hz */
+    /* s: the session's clock at the end of the step, the one time base of every car: two cars' steps at the same place
+       in the same pass have the same session_time. While the car runs it is physics_time plus a constant; it goes on
+       while the car is parked, when physics_time stops (docs/AI_PLUGIN.md, "The steps"). */
+    double session_time;
+    float dt;                   /* s: the step's length, 1 / physics_hz (as a float) */
     float position[3];          /* m: the car's origin in the world (x, y up, z) */
     /* The car's axes in the world: row k (rotation[3 k], rotation[3 k + 1], rotation[3 k + 2]) is the car's axis k
        in the world's x, y, z; the car's axes are x left, y up, z rear. */
@@ -155,13 +161,12 @@ typedef struct AiPluginSnapshot {
     float velocity[3];          /* m/s, world */
     float local_velocity[3];    /* m/s, the car's axes */
     float local_angular_velocity[3]; /* rad/s, the car's axes */
-    /* m/s^2, world: the body's acceleration as the physics keeps it (what the drafting reads): set at the end of the
-       car's whole call, its last AI tick, not at each sub-step (docs/AI_PLUGIN.md, "The sub-steps"). */
+    /* m/s^2, world: the body's acceleration as the physics keeps it (what the drafting reads): set at the end of each
+       call that runs the car's steps, every 9th step, not at each step (docs/AI_PLUGIN.md, "The steps"). */
     float acceleration[3];
     float rpm;                  /* the engine's speed */
     int32_t gear;               /* the gear engaged: -1 reverse, 0 neutral, 1 the first */
     uint32_t wheel_count;       /* 4 */
-    uint32_t reserved;
     AiPluginWheel wheels[AI_PLUGIN_MAX_WHEELS];
 } AiPluginSnapshot;
 
@@ -205,10 +210,10 @@ AI_PLUGIN_EXPORT int ai_plugin_session_begin(const AiPluginHost *host, const AiP
 AI_PLUGIN_EXPORT int ai_plugin_car_add(void *plugin, const AiPluginCar *car);
 /* The car left the session (Boot): it is told no more. */
 AI_PLUGIN_EXPORT int ai_plugin_car_remove(void *plugin, int32_t slot);
-/* With AI_PLUGIN_CAP_SUBSTEP. The car's state after one step of its physics, in the game's order of the cars and of
-   the steps: one call per car and per step, for the cars that are stepped (a car parked in its garage or at its stall
-   is not: none comes for it then). */
-AI_PLUGIN_EXPORT int ai_plugin_car_substep(void *plugin, const AiPluginSnapshot *snapshot);
+/* With AI_PLUGIN_CAP_STEP. The car's state after one step of its physics, in the game's order of the cars and of the
+   steps: one call per car and per step, for the cars that are stepped (a car parked in its garage or at its stall is
+   not: none comes for it then, and its count of steps waits). */
+AI_PLUGIN_EXPORT int ai_plugin_car_step(void *plugin, const AiPluginSnapshot *snapshot);
 /* With AI_PLUGIN_CAP_CONTROL. Reserved: never called in this version. Before one step of the car's physics: the plugin
    writes the controls it gives, and answers 0. */
 AI_PLUGIN_EXPORT int ai_plugin_car_control(void *plugin, int32_t slot, AiPluginControl *control);
