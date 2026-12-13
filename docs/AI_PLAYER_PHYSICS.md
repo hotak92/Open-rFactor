@@ -12,7 +12,7 @@ simulation is the game's to the byte (section "Off: the game's, to the byte").
 | | The AI object (the game's, the default) | `~AI Player Physics` at 1 |
 |---|---|---|
 | model | one body, the AI suspension and tyre | the multibody model of the car's own PM, built from its own vehicle and setup (`mb_setup`) |
-| step | 1/80 s (`AIMinPassesPerTick`), on the steps' workers | 9 steps of 1/360 s a tick, on the steps' thread, in the game's order |
+| step | 1/80 s (`AIMinPassesPerTick`), on the steps' workers | 1/360 s, the human's: 360 steps a second of physics time, on the steps' thread, in the game's order (section "How a car is stepped") |
 | tyre and grip | the AI tyre, the track's `AIDryGrip` / `AIWetGrip`, the driver's skill | the player's tyre (`tyre_eval`), the human's grip: no AI grip key acts on its body |
 | gearbox | the object's own box, the controller's gear requests | the player's automatic box with the auto clutch, Auto Lift and Auto Blip shifts the forward gears (the controller still asks first from neutral, neutral and reverse); the vehicle's own HDV (`SemiAutomatic`, shift times, lift and blip) does the rest |
 | controller | the stock AI | the stock AI, planning on the player's tyre: its tables, its speed profile, its ground and its compounds' grips from the player's tyre (section "The controller plans on the player's tyre") |
@@ -39,8 +39,11 @@ ArcadeSupport's hold, the driving aids, the Incident stream) keeps to the human'
 - The test word `aiphysics=1` in `autotest.txt` sets it for a run, as `workers=N` sets the workers.
 
 The journal says it, every 30 lines of the test log and at the program's end, only when the choice made a model:
-`ai physics: N cars on the player's model; models made M, freed F` (and the first PM refused, if any). At the end of a
-run every model made is freed (M = F).
+`ai physics: N cars on the player's model; models made M, freed F` (and the first PM refused, if any). The models of a
+session are freed at its end, whichever way it ends, so a run that leaves its last session through the menus ends with
+M = F. A run cut short by `QuitAfter` (the PC's frame limit) leaves through `plat_exit` inside its session, as the game
+leaves every other allocation, and the last session's models are not freed: its last line shows them (for example
+`models made 15, freed 12` with three cars).
 
 ## How a car is stepped
 
@@ -48,20 +51,27 @@ Each car on the player's model has its own `MbCar` (`physics_ai_full.c` makes it
 bot's state goes: `ai_reset`, a car planted again, the safety car's bot). The human's model `g_mb` stays where it is
 and as it is; every function of the model takes the model of the car it is given (`mb_of`).
 
-Its call is split as an AI body's, so the game's general pass is unchanged (`ai_tick.c` needs no change):
+The engine steps the car where it stepped its AI object: in the stock AI's pass, which runs once per tick of 1/40 s,
+the stock controller's own rate of decision. Each call of that pass covers the tick's 1/40 s, and it is split as an AI
+body's, so the game's general pass is unchanged (`ai_tick.c` needs no change):
 
-1. `phys_step_ai_move`: the car's 9 steps of 1/360 s (`integrate`, its third mode); its collision pass waits.
+1. `phys_step_ai_move`: the car's steps of 1/360 s over the call's length, 9 of them (`integrate`, its third mode); its
+   collision pass waits.
 2. `phys_ai_pass`: at its turn in the game's order, its collision pass and the end of its call.
 
+The call is only where the engine runs the steps. The car's physics is one step of 1/360 s after the other, its clock
+1/360 s further at each and running on from one call to the next (only its collision pass waits for the call's end, as
+the human's comes after every 9th of his steps); what reads it step by step (the step hook, below) sees 360 steps a
+second of physics time.
+
 A car parked (engine stopped, brake at 1, nothing since its last call, at rest) takes no step, as the AI object
-sleeps: a field in its garages costs nothing.
+sleeps, and its clock stands still: a field in its garages costs nothing.
 
 These calls run inside the human's call (the general pass, every 9th step of the human's car). What the human's call
 keeps in the physics' globals and a nested call would rewrite (the aid levels, the gearbox's profile of the call, the
 human's Repeat Shifts, Hold Clutch On Start, Pitcrew Push and Auto Reverse, the brake wear's factor, the instant of
-the human's collision pass, the player's tyre lanes) is kept when the tick begins
-and put back when it ends (`full_keep`, `full_restore`). With the choice off the tick touches none of it and the same
-values go back.
+the human's collision pass, the player's tyre lanes) is kept when the AI's pass begins and put back when it ends
+(`full_keep`, `full_restore`). With the choice off the pass touches none of it and the same values go back.
 
 ## The step hook (for an external driver)
 
@@ -82,7 +92,10 @@ int phys_full_id(const void *car);                 /* the id of a car's saved st
   (0 to 1), `handbrake`. A hook that changes nothing changes nothing.
 - `after` is a read-only moment: the `phys_*` readers of the loaded car read the car at the step's end.
 - `id` is the car's model id (above 1, never 0 for such a car; `phys_full_id` gives it from a bot's saved state); `t`
-  the model's clock, seconds.
+  the car's physics clock in seconds, at the step's start before and at its end after. It goes 1/360 s further at each
+  step and stands still while the car takes none, and its zero is the car's own, not the session's: a driver counts
+  the car's steps and its physics time from the first step it sees, and does what it does more slowly at whole
+  dividers of those 360 steps a second. The 9 steps of one call are no unit of the hook: it is called once a step.
 - The hook allocates nothing, draws nothing and touches only the car it is given: the simulation stays the same byte
   for byte whatever the thread count. Without a hook (the default) nothing is called.
 
@@ -137,11 +150,11 @@ same TBC keys.
 One car on the player's model costs about what the human's car costs. Measured (rfpc.exe under Wine on one PC,
 headless, unthrottled, Brianza_JR, OWChallenge06, 3 AI cars, 2 workers, 60,000 frames, the journal's `perf drive:`
 lines while the field raced): the AI's share of the steps 0.44 to 0.45 ms a frame of 1/60 s on, 0.13 to 0.15 ms off,
-so about 0.10 ms per car per frame: 6 ms per car per second of race, 0.15 ms per car per tick of 1/40 s. `prof phys:`
-counts 24 steps a frame (the human's 6 and 6 for each car: 360 Hz). Parked after the flag, the cars cost nothing more
-than the AI object's (0.04 ms a frame, on and off). A field of a dozen cars fits a PC's frame; a full field does not,
-and the Vita cannot carry one such car per step budget (the human's physics alone is 1.5 ms per step on its
-Cortex-A9).
+so about 0.10 ms per car per frame: 6 ms per car per second of race, some 17 µs per car per step of 1/360 s.
+`prof phys:` counts 24 steps a frame (the human's 6 and 6 for each car: 360 Hz). Parked after the flag, the cars
+cost nothing more than the AI object's (0.04 ms a frame, on and off). A field of a dozen cars fits a PC's frame; a full
+field does not, and the Vita cannot carry one such car per step budget (the human's physics alone is 1.5 ms per step
+on its Cortex-A9).
 
 Memory: one `MbCar` per car, about 282 KB on the PC (185 KB in the Vita's float).
 

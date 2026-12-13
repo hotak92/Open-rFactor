@@ -178,9 +178,10 @@ void phys_step_ai_after(const void *buf, const PhysInput *in, float dt, const Ph
 
 /* ---------- AI cars on the player's model (docs/AI_PLAYER_PHYSICS.md, port choice ~AI Player Physics) ----------
    With the choice on, an AI car is a car of the player's kind that is not the human's (Car.ai_full): the player's step
-   at 360 Hz on a model of its own (physics_multibody.c mb_of), 9 steps in a tick of 1/40 s, split as an AI body's for
-   the game's general pass (phys_step_ai_move, then phys_ai_pass: both take it). Off (the default), no car is ever made
-   one and nothing below runs. phys_full_wanted: the choice (0 on the Vita whatever its value). */
+   of 1/360 s on a model of its own (physics_multibody.c mb_of). The engine runs a car's steps where it ran its AI
+   object, in the stock AI's pass of 1/40 s (9 steps a call), the call split as an AI body's for the game's general
+   pass (phys_step_ai_move, then phys_ai_pass: both take it). Off (the default), no car is ever made one and nothing
+   below runs. phys_full_wanted: the choice (0 on the Vita whatever its value). */
 int phys_full_wanted(void);
 /* The loaded car, a vehicle's template just loaded (not an AI body), becomes one on the player's model: its model is
    made and built from its definition and setup (mb_setup), and the AI's constants its controller reads are set with
@@ -201,10 +202,11 @@ int phys_full_note(char *out, size_t cap);
    car loaded (the phys_* readers of the loaded car read it). before: the controls of this step, given a copy of the
    call's commands to change (steer -1..1 of the AI's lock, throttle and brake 0..1, handbrake; the rest as the call's);
    after: the step done, a read-only moment (nothing of the car may be written). id: the car's model id
-   (phys_full_id); t: the model's clock in seconds (before: at the step's start; after: at its end). The car is mid-call
-   at both: its CG is its body's. The hook allocates nothing, draws nothing and keeps to the car it is given: the
-   simulation stays the same byte for byte whatever the thread count. 0 clears it; without a hook (the default) nothing
-   is called and nothing changes. */
+   (phys_full_id); t: the car's physics clock in seconds (before: at the step's start; after: at its end), 1/360 s
+   further at each step and still while the car takes none, its zero the car's own: the hook is called once a step,
+   whatever the call the step falls in. The car is mid-call at both: its CG is its body's. The hook allocates nothing,
+   draws nothing and keeps to the car it is given: the simulation stays the same byte for byte whatever the thread
+   count. 0 clears it; without a hook (the default) nothing is called and nothing changes. */
 typedef struct PhysStepHook {
     void (*before)(void *ctx, int id, PhysInput *in, double t);
     void (*after)(void *ctx, int id, double t);
