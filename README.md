@@ -197,6 +197,7 @@ empty `PitCrewDir=` brings back the game's still crew.
 | [docs/MODS.md](docs/MODS.md) | for players: mods as archives in the game's `Mods` folder |
 | [docs/MODDING_RAIN_TYRES.md](docs/MODDING_RAIN_TYRES.md) | for modders: rain tyres the port recognises |
 | [docs/MODDING_STEERING.md](docs/MODDING_STEERING.md) | for modders: a car's steering wheel rotation and power steering |
+| [docs/AI_PLUGIN.md](docs/AI_PLUGIN.md) | for developers: the AI's plugin point, where a program outside the engine receives the AI cars' state |
 | [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | how to help, and the rules the code follows |
 | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | the libraries we use, and their licences |
 
@@ -212,7 +213,7 @@ empty `PitCrewDir=` brings back the game's still crew.
 | `packs/steering/` | each of rFactor's own cars' steering wheel rotation and power steering, from the real cars they stand for (`packs/steering/README.md`) |
 | `packs/wheels/` | the steering wheel bases the port recognises and what their makers publish: torque, rotation, drive (`packs/wheels/README.md`) |
 | `docs/` | the manuals and the specifications |
-| `tools/` | the physics test bench, the build check, the smoke run, analysis scripts, the telemetry plugin for the real game |
+| `tools/` | the physics test bench, the build check, the smoke run, analysis scripts, the telemetry plugin for the real game, the example of the AI's plugin point |
 
 The code's own map, family by family: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

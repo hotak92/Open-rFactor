@@ -1,0 +1,178 @@
+# The AI's plugin point
+
+The AI's plugin point hands what the AI cars are doing to a program outside the engine: a library of the machine (a DLL
+on the PC) that the player names in his profile. It is for an external driver, a recorder, a tool that studies the
+field. The plugin **receives**: each session's AI cars, and what each of them is **after each step of its physics**,
+step by step (1/360 s on the player's full model), with the time and the rate of that physics. It gives nothing back:
+the AI is the port's own, the controls of a car are reserved for a later version (below), and without a plugin named in
+the profile, or when one cannot be loaded or fails, the game runs exactly as without the plugin point.
+
+Today no AI car is stepped in sub-steps: a session has none on the player's full model unless the engine is built to run
+its AI cars on it. So a plugin is told the sessions and their cars, and the snapshots come only where such a build
+steps a car that way.
+
+The code is `game/ai_plugin.c`; the interface a plugin is written against is `game/ai_plugin_abi.h`, one header that
+includes only `stdint.h` and needs nothing else of the engine. An example is in `tools/aiplugin/` (below). The PC version
+loads a plugin; a machine that loads no library (the Vita) runs without.
+
+## Naming a plugin
+
+Two lines in the player file of the profile (`run\UserData\<player>\<player>.PLR` on the PC, a copy the port makes of
+the installation's `UserData`; in a copy made by the launcher, `<copy>\UserData\...`), in any section:
+
+```
+External AI Plugin="C:\path\to\the\plugin.dll"
+External AI Plugin Log="C:\path\to\a\folder"
+```
+
+- **External AI Plugin**: the library. Give its **full path**: what it needs is then taken from its own folder and from
+  the system's folders, never from the current folder nor from the `PATH`. It is a 64-bit library: the port is 64-bit.
+  Empty (or the line absent): no plugin.
+- **External AI Plugin Log**: a folder the player gives the plugin for its own files. The engine makes nothing of it: it
+  hands the text to the plugin (`AiPluginHost.log_dir`), and what is written there is the plugin's doing. Empty: none.
+
+Each value is kept as a text of the player file, 127 characters at most. The lines are read at each session's start, so
+one can be changed between two sessions.
+
+## What the engine does
+
+At the beginning of a session (`ai_start`: practice, qualifying, the race, each of them), the engine loads the library
+if it is not the one already loaded, and checks it:
+
+1. **Its six exports** are all there (`ai_plugin_abi_version`, `ai_plugin_struct_size`,
+   `ai_plugin_session_begin`, `ai_plugin_car_add`, `ai_plugin_car_remove`, `ai_plugin_session_end`).
+2. **Its interface's number** is the engine's own: 1.
+3. **Its structures** are the size of the engine's: the plugin tells the size its compiler makes of each of the seven, and
+   one that differs (a library built for another machine, or with another packing) is refused.
+
+Then the session begins for the plugin (`ai_plugin_session_begin`), which answers with its instance and what it will
+use (**the capabilities**): a plugin asks only for what the engine does, and it exports the call that goes with what it
+asks for. The AI cars of the field are told to it (`ai_plugin_car_add`), then each one added with **Add AI**; one
+booted is told gone (`ai_plugin_car_remove`). Wherever the physics of an AI car is **stepped in sub-steps** (the
+player's full model), the car's state is handed to the plugin after each sub-step
+(`ai_plugin_car_substep`: below, "The sub-steps"). At the session's end (`ai_plugin_session_end`, where the game leaves
+the session) the plugin's instance is let go; the library stays loaded for the next one, and a plugin may keep from
+session to session what it learnt.
+
+**A failure leaves the game as it was.** A library that cannot be opened or is refused, a plugin that does not take a
+session: one line in `log.txt`, and the session runs with the port's AI. A plugin that fails during a session (it does
+not take a car or a snapshot): one line, and nothing more is asked of it in that session; `ai_plugin_session_end` still
+comes at the end, that it closes what it opened. The engine itself never fails from a plugin's answer: every answer is
+a number, and the game goes on.
+
+A program that ends in a session (a crash, a test's end) gives no end to its plugin: one writes what it must keep as
+it goes.
+
+The lines of the plugin point in `log.txt` all begin with `ai plugin: `:
+
+| Line | When |
+|---|---|
+| `ai plugin: <path>: session <n> begun: the plugin receives, the AI stays the port's own` | the plugin took the session |
+| `ai plugin: <path>: not a library this machine can open; the AI stays the port's own` | no file there, or not a library of this machine |
+| `ai plugin: <path>: not an AI plugin: one of its exports is missing` | check 1 |
+| `ai plugin: <path>: written for the AI plugin interface <n>, this engine's is 1` | check 2 |
+| `ai plugin: <path>: its structure <n> is <n> bytes, this engine's <n>` | check 3 |
+| `ai plugin: <path>: session <n> not begun: the plugin did not take it` | `ai_plugin_session_begin` answered otherwise than 0 |
+| `ai plugin: <path>: session <n> not begun: its answer is not a whole AiPluginInstance` | it answered 0 without writing the instance |
+| `ai plugin: <path>: session <n> not begun: the plugin asks for what this engine does not do; the AI stays the port's own` | a capability the engine has not |
+| `ai plugin: <path>: session <n> not begun: the plugin asks for the sub-steps and has not the call that takes them` | `AI_PLUGIN_CAP_SUBSTEP` without `ai_plugin_car_substep` |
+| `ai plugin: <name>: car <slot>: <what> (<n>): nothing more is asked of the plugin in this session; the AI stays the port's own` | a failure during the session |
+
+A plugin's own lines, written with `AiPluginHost.log_line`, come under the same `ai plugin: ` and say their author
+(`ai plugin: ai plugin example: session 3 begun: ...`). Each line of the log is a write of `log.txt` at once: a plugin
+keeps what it has at every step in a file of its folder, and leaves to the log the rare line.
+
+## What a plugin receives
+
+All of it is in `game/ai_plugin_abi.h`, said field by field. In short:
+
+| Call | Receives |
+|---|---|
+| `ai_plugin_session_begin` | what the engine is (`AiPluginHost`: its capabilities, the most cars a session holds, the log folder, the log function) and the session (`AiPluginSession`: its number, 1 for the first of the run); answers its instance and the capabilities it will use |
+| `ai_plugin_car_add` | the car (`AiPluginCar`): its **slot**, its id for the whole session (1 + the order the AI cars were added; the player's car is 0); the engine's number of its physics definition, the same for two cars of one vehicle with the same upgrades; its `.VEH`; its upgrade code |
+| `ai_plugin_car_remove` | the slot of the car that left |
+| `ai_plugin_car_substep` | the car's state after one step of its physics (`AiPluginSnapshot`): its slot; the session's clock at the end of the step, the step's length and the physics' steps a second; which sub-step of the AI's tick it is; its position, its three axes in the world, its velocity in the world; its velocity and its angular velocity in its own axes; its mean acceleration over the step; the engine's rpm and the gear; and per wheel (`AiPluginWheel`, left front, right front, left rear, right rear) the spin, the load, the rolling radius, the road wheel's angle, the tread's temperature, the slip angle's sine, the side force, the suspension's compression and the ground under the tyre |
+| `ai_plugin_session_end` | nothing: the plugin's instance lets go |
+
+The numbers are the engine's own, in SI units: metres, seconds, radians, newtons, degrees Celsius. The world is the
+track's, **y up**; the car's axes are **x left, y up, z rear**. Every text and every code handed is the engine's, for
+the call only: a plugin copies what it keeps. A snapshot is a copy: nothing in it is the engine's memory. The calls
+never overlap.
+
+## The sub-steps
+
+The physics of an AI car run on the player's full model is stepped in sub-steps of 1/360 s, and its loop hands each one
+to the plugin point: its **sub-step hook**, a call back that is 0 by default and that the plugin point fills
+(`ai_plugin.h`):
+
+```
+ai_plugin_substep(int car, int substep, int substeps, float dt)
+```
+
+- **`car`**: the car of the pass, the id `phys_set_pass_self` was given for it (an AI car's index in the field; the
+  safety car's and the player's car's are ignored).
+- **`substep`**: the sub-step's number in the AI's tick, from 0; **`substeps`**: how many the tick holds; **`dt`**: its
+  length.
+- It is called **after** the sub-step, the car being the loaded one as its step left it (`phys_pose`, `phys_probe`...
+  read it), **on the thread that runs the simulation's steps, one car at a time, inside the AI's tick**: the session's
+  clock of the snapshots is the tick's (`ai_tick`) and the sub-steps done.
+
+The snapshot is read by the functions of the physics that write nothing: never by `phys_wheels`, which on the player's
+full model takes the model into the car (`phys_steer_angles` gives the road wheels' angles instead). So a plugin that
+receives changes nothing, and the race is the same with or without it.
+
+**The rates.** A snapshot is stamped with the physics' own: `dt`, `physics_hz` (360 on the player's full model) and the
+session's clock. An external driver that plans and drives at lower rates takes them as whole dividers of that step
+(180, 45, 15 a second), counting the snapshots of each car: `substep` and `substeps` say where the step is in the AI's
+tick (9 sub-steps of 1/360 s in a tick of 1/40 s).
+
+**The controls**, to come. Before each sub-step, the plugin would give the car's controls (`AiPluginControl`: steer,
+throttle, brake, clutch, gear, each given or held) through `ai_plugin_car_control`. They are in the interface now,
+**reserved**: no engine offers `AI_PLUGIN_CAP_CONTROL`, the call is never made, and a plugin that asks for the
+capability is refused in one line. Enabling them will be no change of the interface.
+
+## Versions, sizes and capabilities
+
+Every structure begins with `struct_size` and `abi_version`. **A later version adds what it needs at the end of a
+structure, never between two fields, and no field is moved nor changes its meaning**: so a reader takes a structure up
+to the size it knows, and `struct_size` says how far it was written. Today there is one version: the engine takes a
+plugin of version 1 whose structures are the size of its own, and no other.
+
+The **capabilities** say what a plugin point does: the engine which it has (`AiPluginHost.capabilities`), a plugin
+which it will use (`AiPluginInstance.capabilities`), which must be a part of the engine's. Today there are two bits:
+`AI_PLUGIN_CAP_SUBSTEP`, the snapshots after each sub-step, and `AI_PLUGIN_CAP_CONTROL`, reserved. A plugin that asks
+for neither is told the sessions and their cars only.
+
+## The example plugin
+
+`tools/aiplugin/example.c` is the smallest plugin there is, and a check of the plugin point. It asks for the snapshots
+and gives nothing back: it **writes every snapshot** it receives in a CSV file of the folder the player gave, and at
+the end of each session **a line per car in `log.txt`**: how many snapshots came for it, between which clocks, and how
+many times it was not stepped between two (a car parked is not).
+
+```
+python -I tools/aiplugin/build.py
+```
+
+builds `build/aiplugin/ai_plugin_example.dll` with zig cc (`pip install ziglang==0.16.0`; on another system,
+`--target x86_64-windows-gnu`). The library is the example's own code and the C library's: nothing of the engine.
+
+To see it at work:
+
+1. Copy `ai_plugin_example.dll` where you keep your plugins, and make a folder for its file.
+2. In the player file: `External AI Plugin="<the full path of the DLL>"` and `External AI Plugin Log="<the folder>"`.
+3. Run sessions with AI cars. In `log.txt`:
+
+```
+ai plugin: C:\...\ai_plugin_example.dll: session 1 begun: the plugin receives, the AI stays the port's own
+ai plugin: ai plugin example: session 1 begun: every snapshot goes to ai_plugin_example.csv of the log folder
+ai plugin: ai plugin example: session 1, car 1 (r_Trainer01.veh): 0 snapshots from 0.00 s to 0.00 s, 0 gaps
+ai plugin: ai plugin example: session 1 ended: 0 snapshots of the cars told, 0 written to the CSV
+```
+
+On an engine that steps no AI car in sub-steps, each car is told and has no snapshot. Where one does, the counts are
+the proof of the point: a car has one snapshot for each of its steps while it was stepped (a car that ran a whole
+session has the session's steps' worth), and the CSV has as many lines. **The race is the same**: the plugin receives
+and gives nothing, so with or without it the "sim" lines of two runs (`tools/smoke.py`) are identical byte for byte
+(`tools/simlog_diff.py`), as they are with no plugin named, against a build without the plugin point.
+`docs/CONTRIBUTING.md`, "Building and checking", says how the two runs are made.
