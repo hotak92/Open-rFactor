@@ -267,6 +267,18 @@ void phys_wheels(float steer[4], float roll[4], float offset[4][3]) {
     }
 }
 
+void phys_steer_angles(float steer[4]) {
+    float offset[4][3];
+    int i;
+    if (mb_player(&g_car)) {
+        /* The model's wheels as they stand: phys_wheels takes the floats into the car first (pl_take), which a reader
+           between two steps must not do. */
+        mb_wheels(&g_car, steer, offset);
+        return;
+    }
+    for (i = 0; i < 4; i++) steer[i] = g_car.w[i].front ? g_car.steer : 0;
+}
+
 float phys_speed(void) {
     return sqrtf(sim_dot3(g_car.vel, g_car.vel));
 }

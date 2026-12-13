@@ -543,6 +543,10 @@ void phys_prof_line(char *out, size_t cap, int frames);
 void phys_prof_copies(unsigned *copies, unsigned *aic_passes, unsigned *aic_us);
 /* Per wheel (LF, RF, LR, RR): steer angle, roll angle and hub offset from the modelled position, in car space. */
 void phys_wheels(float steer[4], float roll[4], float offset[4][3]);
+/* The loaded car's road wheels' steer angles, per wheel as phys_wheels gives them, read only: nothing is taken into
+   the car, so that a reader between two steps of the player's full model (the AI's plugin point, ai_plugin.c) changes
+   nothing. */
+void phys_steer_angles(float steer[4]);
 /* On the full physics (the multibody): each wheel's axle (its body's x axis) and its carrier's up axis (spindle, or the
    axle), car space, as the game draws the wheels and pulls the suspensions; 0 otherwise. */
 int phys_wheel_axes(float axle[4][3], float up[4][3]);

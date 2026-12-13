@@ -608,6 +608,7 @@
 #define phys_state_tyre_use rp_phys_state_tyre_use
 #define phys_state_use rp_phys_state_use
 #define phys_status rp_phys_status
+#define phys_steer_angles rp_phys_steer_angles
 #define phys_steer_fraction rp_phys_steer_fraction
 #define phys_step rp_phys_step
 #define phys_step_ai rp_phys_step_ai
