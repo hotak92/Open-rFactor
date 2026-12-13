@@ -1651,7 +1651,7 @@ void phys_apply_settings(void) {
     if (mount && g_loaded) tyre_mount(c, mount);
     /* The player's multibody model, at the load and at every setup change (spec_multicorps 7): built again and
        put at its static pose about the body where it stands. */
-    if (D == &g_def0 && !c->ai_body && mb_setup(c) && g_loaded) mb_place(c);
+    if ((D == &g_def0 || c->ai_full) && !c->ai_body && mb_setup(c) && g_loaded) mb_place(c);
 }
 
 const char *const k_feelers[] = {

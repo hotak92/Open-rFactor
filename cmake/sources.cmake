@@ -107,6 +107,7 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/physics_state.c
   ${RFV_SRC_DIR}/physics_ai_control.c
   ${RFV_SRC_DIR}/physics_ai_caps.c
+  ${RFV_SRC_DIR}/physics_ai_full.c
   ${RFV_SRC_DIR}/physics_resim.c
   ${RFV_SRC_DIR}/upfile.c
   ${RFV_SRC_DIR}/mbody.c
@@ -452,6 +453,7 @@ set(RFV_NET_IDENTITY
   ${RFV_SRC_DIR}/physics_state.c
   ${RFV_SRC_DIR}/physics_ai_control.c
   ${RFV_SRC_DIR}/physics_ai_caps.c
+  ${RFV_SRC_DIR}/physics_ai_full.c
   ${RFV_SRC_DIR}/physics_resim.c
   ${RFV_SRC_DIR}/physics_harness.c
   ${RFV_SRC_DIR}/mbody.c

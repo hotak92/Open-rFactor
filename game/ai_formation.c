@@ -256,6 +256,7 @@ static int sc_setup(void) {
     if (g_sc_body < 0) g_sc_body = g_sc_preloaded >= 0 ? g_sc_preloaded : spin_load_body(path);
     g_sc_preloaded = -1;
     if (!g_bytes || !g_scratch) return 0;
+    phys_full_free(b->car);
     free(b->car);
     bot_wipe(b);
     str_copy(b->veh_file, sizeof(b->veh_file), path);
@@ -716,6 +717,7 @@ void form_reset(void) {
     memset(&g_fpl, 0, sizeof(g_fpl));
     g_sc_body = g_sc_preloaded = -1;
     memset(&g_lead, 0, sizeof(g_lead));
+    phys_full_free(g_bot[SC_I].car);
     free(g_bot[SC_I].car);
     bot_wipe(&g_bot[SC_I]);
     memset(&g_ai_yel, 0, sizeof(g_ai_yel));

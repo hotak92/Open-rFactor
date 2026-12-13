@@ -437,6 +437,15 @@ typedef enum PortChoice {
                                    changes (every installed series). 0 the game's rule (spec_meteo 6.1): the rain
                                    compound at the preparation only. The user's request. Changes the AI's stops in the
                                    rain. Read at each decision and each stop */
+    PORT_AI_PLAYER_PHYSICS,     /* ~AI Player Physics (docs/AI_PLAYER_PHYSICS.md; a function of the port, not of the
+                                   game): every AI car of the field but the safety car runs on the human player's
+                                   physics, the multibody model and the player's tyre at the player's 9 steps of
+                                   1/360 s a tick (physics_ai_full.c), with a model of its own built from its own
+                                   vehicle and setup; the stock AI controller drives it, its gearbox the player's
+                                   automatic box with the auto clutch; its grip is the human's (no AI grip key acts on
+                                   its body). A car whose PM the model cannot run stays on the AI's model. 0 the game's
+                                   (every AI car on the AI's own model). Off in a network session and on the Vita
+                                   whatever the value. Changes the race. Read at each session's start */
     PORT_ANIMATED_PIT_CREW,     /* ~Animated Pit Crew (a function of the port, not of the game: crew.h, PORTING "Animated
                                    pit crew"): with a crew set installed in the port's own folder
                                    (plat_pit_crew_dir, ~Pit Crew Folder, ~Pit Crew Set), the player's pit crew is that

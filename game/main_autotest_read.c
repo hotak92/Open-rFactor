@@ -495,6 +495,10 @@ static void autotest_read_drive_test_words(const char *text) {
         /* "walks=N": the AI's braking walks ahead on the workers (~AI Walk Ahead): 0 none. */
         t = strstr(text, "walks=");
         if (t) settings_test_value("~AI Walk Ahead", (float)atoi(t + 6));
+        /* "aiphysics=N": ~AI Player Physics for the run (docs/AI_PLAYER_PHYSICS.md): 1 the AI cars on the player's
+           physics, 0 the game's. */
+        t = strstr(text, "aiphysics=");
+        if (t) settings_test_value("~AI Player Physics", (float)atoi(t + 10));
         /* "opponents=N": the AI cars of the run's race weekend (QUICK Opponents, set before the track loads), held to the
            series' Max Opponents and the field's capacity (ai_opponents_max: the game's 103, the console's ~Max
            Opponents) as the menus' count is. */

@@ -41,4 +41,5 @@
 #include "physics_state.c"
 #include "physics_ai_control.c"
 #include "physics_ai_caps.c"
+#include "physics_ai_full.c"
 #include "physics_resim.c"

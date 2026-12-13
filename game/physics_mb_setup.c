@@ -38,7 +38,7 @@
 #include "physics_internal.h"
 
 int mb_player(const Car *c) {
-    return g_mb.on && c->mb && !c->ai_body;
+    return c->mb_id == 1 && mb_on(c);
 }
 
 /* ---------- placement (spec 7) ---------- */
@@ -185,6 +185,7 @@ static void mb_place_point(const MbPose *pose, int bi, const float p[3], double 
 /* What the steps of mb_setup share: the PM's bodies and their places in the system, the placement's wheels, plane,
    CG and corner loads, the poses of the bodies. */
 typedef struct {
+    MbCar *m; /* the model built: the player's, or an AI car's (physics_ai_full.c) */
     MbPose *pose;
     int pb_body, pb_tank, pb_axle, pb_wheel[4], pb_carrier[4], map[PM_MAX], bar_ci[PM_MAX], live;
     double wx[4], wz[4], plane, cgh, rh[4], R[4], kp[4], wy[4], mbody;
@@ -404,7 +405,7 @@ static void mb_place_wheels(MbPlacement *place) {
 
 /* The system: bodies in file order (the head stays out, head_step), then the links: balls, hinges, bars. */
 static int mb_add_bodies(MbPlacement *place) {
-    MbCar *m = &g_mb;
+    MbCar *m = place->m;
     MbSys *s = &m->s;
     int i, k;
     mb_reset(s, MB_OMEGA0);
@@ -578,7 +579,7 @@ static void mb_caster(const MbPlacement *place, double (*pts)[2][3]) {
 
 /* The links in the game's list order: balls, hinges, bars, each in file order. */
 static int mb_add_links(MbPlacement *place, double (*pts)[2][3], double (*axes)[3]) {
-    MbCar *m = &g_mb;
+    MbCar *m = place->m;
     MbSys *s = &m->s;
     int i, j, k;
     for (j = 0; j < D->pm_count; j++) {
@@ -646,7 +647,7 @@ static int mb_links(MbPlacement *place) {
 
 /* Each wheel's axes in its carrier's (the angles of an axle wheel stay in it), and its hinge's carrier side axis. */
 static void mb_wheel_axes(Car *c) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     MbSys *s = &m->s;
     int i, k;
     for (i = 0; i < 4; i++) {
@@ -685,7 +686,7 @@ static void mb_wheel_axes(Car *c) {
 /* 11: inertias. The wheels spin about x with SpinInertia; the body keeps the HDV's inertia less, for every other body
    but the tank and the head, its own plus m d about each axis (d, not d^2: spec 2.3). */
 static void mb_inertias(Car *c, const MbPlacement *place) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     MbSys *s = &m->s;
     int i, k;
     {
@@ -721,7 +722,7 @@ static void mb_inertias(Car *c, const MbPlacement *place) {
 /* 13: the rack's gains (spec 9.1), after the caster: u along the kingpin (upper - lower spindle ends of
    f?_fore_upper and f?_fore_lower), P the spindle end of f?_steering; G = |sin L_max| (u x (P - upper))_x. */
 static void mb_rack_gains(Car *c, const MbPlacement *place) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     MbSys *s = &m->s;
     int i, j, k;
     for (i = 0; i < 2; i++) {
@@ -773,7 +774,7 @@ static void mb_rack_gains(Car *c, const MbPlacement *place) {
    lengthens the rear left one by value x (-c WedgePushrod) after the pose. The law's coefficients are the Leg's
    (phys_apply_settings), its thresholds taken again with these corner loads. */
 static void mb_place_legs(Car *c, const MbPlacement *place) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     MbSys *s = &m->s;
     int i, k;
     {
@@ -839,7 +840,7 @@ static void mb_place_legs(Car *c, const MbPlacement *place) {
 
 /* The static pose of every body relative to the body's CG, and the wheel centres in car space. */
 static void mb_keep_static_pose(Car *c, const MbPlacement *place) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     MbSys *s = &m->s;
     int i, k;
     for (i = 0; i < s->nb; i++) {
@@ -878,12 +879,18 @@ static void mb_keep_static_pose(Car *c, const MbPlacement *place) {
    body's CG frame, the links, their order and the solver's programs, the legs, the rack, the tank. Returns 0 when the
    PM does not give a car the model can run (the old single body is then kept). */
 int mb_setup(Car *c) {
-    MbCar *m = &g_mb;
-    MbSys *s = &m->s;
+    MbCar *m;
+    MbSys *s;
     static MbPose pose[PM_MAX];
     MbPlacement place;
     int i, k;
-    if (D != &g_def0 || c->ai_body) MB_FAIL("AI car");
+    /* The player's car from its definition; an AI car on the player's model (ai_full) from its own, into its own model. */
+    if ((D != &g_def0 && !c->ai_full) || c->ai_body) MB_FAIL("AI car");
+    if (!c->ai_full) c->mb_id = 1;
+    m = mb_of(c);
+    if (!m) MB_FAIL("no model of this car");
+    s = &m->s;
+    place.m = m;
     place.pose = pose;
     place.dmean[0] = place.dmean[1] = place.dmean[2] = 0;
     g_mb_why[0] = 0;
@@ -954,6 +961,7 @@ int mb_setup(Car *c) {
     m->built_gen = g_generation;
     m->on = 1;
     c->mb = 1;
-    ab_start(s);
+    /* The forms' trial (physics_prof.c) is the player's: another model follows the form it keeps. */
+    if (c->mb_id == 1) ab_start(s);
     return 1;
 }

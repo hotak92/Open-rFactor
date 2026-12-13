@@ -63,7 +63,6 @@ int g_slick;
    reads (phys_ai_line_wet, ai.c: what its wheels met over its last lap's length), -1 the game's w_on. */
 int g_dry;
 float g_ai_wline = -1.0f;
-int g_mb_call; /* inside a call of the player's multibody car */
 char g_mb_why[96]; /* why mb_setup refused the PM */
 
 /* The player's pairs (PR_PAIR, simreal.h; spec_multicorps 20): the pose and speeds the multibody gives the Car, the
@@ -441,13 +440,19 @@ void phys_apply_impulse(const float impulse[3], const float point[3]) {
         for (k = 0; k < 3; k++) {
             c->ext_f[k] = (c->ext_n > 0 ? c->ext_f[k] * left : 0) + f[k];
             c->ext_t[k] = (c->ext_n > 0 ? c->ext_t[k] * left : 0) + tq[k];
-            /* Another car's push is a jolt of the force feedback too. */
-            g_ffb_jolt[k] += (double)f[k];
+            /* Another car's push is a jolt of the force feedback too (the human's car: not an AI car on the player's model). */
+            if (!c->ai_full) g_ffb_jolt[k] += (double)f[k];
         }
         c->ext_n = COLL_STEPS;
         for (k = 0; k < 3; k++) {
             tl[k] = sim_dot3(c->rot + k * 3, loc);
             dl[k] = sim_dot3(c->rot + k * 3, impulse) / j;
+        }
+        /* The human's: reported to the results. An AI car on the player's model is spared as an AI car, and its impact
+           is not the human's incident. */
+        if (c->ai_full) {
+            if (!g_ai_spared || c->pl_car) impact_damage(c, j, tl, dl, TERRAIN_SOUND_CAR, 0);
+            return;
         }
         impact_damage(c, j, tl, dl, TERRAIN_SOUND_CAR, 1);
         return;
@@ -812,7 +817,7 @@ static void place_core(const float pos[3], float yaw, float gy) {
     failure_prep(c);
     c->lc_state = 0;
     c->jacks_on = 0;
-    if (mb_player(c)) mb_place_track(c, gy);
+    if (mb_on(c)) mb_place_track(c, gy);
     aero_place(c);
     coll_place(c);
 }
@@ -823,7 +828,7 @@ void coll_place(Car *c) {
     int k;
     float cg[3];
     memcpy(cg, c->cg, sizeof(cg));
-    if (mb_player(c)) mb_body_cg_of(cg);
+    if (mb_on(c)) mb_body_cg_of(c, cg);
     sim_to_world(c->rot, cg, c->coll_s);
     for (k = 0; k < 3; k++) c->coll_s[k] += c->pos[k];
     memset(c->coll_f, 0, sizeof(c->coll_f));
@@ -888,6 +893,16 @@ void phys_set_weather(const PhysWeather *w) {
    under the limiter's band, ai_call_passes). Runs the oil and water temperatures on the burn of this pass; the tank
    itself empties once a second (phys_ai_second), not here. No fuel or a dead engine leaves the closed-throttle torque.
    The player's engine: throttle_chain, engine_torque, after_pass. */
+/* An AI car on the player's model (physics_ai_full.c full_call_end): the closed part and the span of the object's table
+   at its engine's speed, which the controller's tables read (phys_ai_hold, phys_ai_brake_max) as after an object's
+   pass. */
+void ai_torque_now(Car *c, float omega) {
+    float t0, d;
+    ai_torque_parts(c, omega, c->ram_speed, &t0, &d);
+    c->ai_tq0 = t0;
+    c->ai_tqd = d;
+}
+
 float engine_output(Car *c, float throttle, float omega, float h) {
     float te;
     {
@@ -1185,7 +1200,7 @@ void player_controls(Car *c, const PhysInput *in, const PhysInput *req, preal h,
        ABS takes the g of the last evaluation: with ABS4Wheel one factor per wheel, f = ABSGrip[0] g + [1] held to [0, 1],
        u (1 + (f - 1) Lambda_n); without it one factor for the four, 1 + Lambda_n (m ABSGrip[0] + [1] - 1) with
        m = min(1, g0..g3), not bounded, handbrake included. At every step, braking or not. */
-    if (g_ctx.arcade_hold) {
+    if (g_ctx.arcade_hold && !c->ai_full) {
         /* ArcadeSupport's hold (mode 3, spec_petits_systemes 1): the brake held fully; the game keeps one mode, so the
            pedal held at load (mode 1) is gone once this one has been set. */
         c->brake_hold = 0;
@@ -1205,7 +1220,7 @@ long g_integ_trials, g_integ_cuts;
 /* One step of the player's car over h0 (1/360 s), as the game's (spec_integrateur 2.1): the multibody model's. A car whose
    PM the model cannot run does not get here (phys_load refuses it). */
 static void player_step(Car *c, const PhysInput *in, const PhysInput *req, preal h0, preal throttle, preal brake, int direct) {
-    if (mb_player(c)) mb_step(c, in, req, h0, throttle, brake, direct);
+    if (mb_on(c)) mb_step(c, in, req, h0, throttle, brake, direct);
 }
 
 #ifdef PHYS_HARNESS
@@ -1379,9 +1394,13 @@ static int general_pass(preal t) {
     g_fx_player = g_fx_ev;
     g_gp_brake = brake;
     g_gp_throttle = throttle;
+    /* The rest of the human's call that a car on the player's model steps in the tick rewrites (physics_ai_full.c).
+       Without the choice the tick touches none of it: the same values go back. */
+    full_keep();
     g_in_general = 1;
     r = g_general(t);
     g_in_general = 0;
+    full_restore();
     g_fx_ev = g_fx_player;
     g_brake_in = brake;
     g_throttle_in = throttle;
@@ -1430,7 +1449,9 @@ void integrate(const PhysInput *in, preal dt, int passes, int direct_steer) {
        during the steps. A direct caller (not the player) has no driving aid. */
     aids_read(direct_steer);
     g_pass_player = !direct_steer;
-    if (direct_steer) {
+    if (direct_steer == 2) {
+        /* An AI car on the player's model (physics_ai_full.c): its steering is set at each step below. */
+    } else if (direct_steer) {
         /* A direct caller asks for a fraction of the lock, per call. */
         c->pl_steer += (in->steer * c->pl_steer_lock - c->pl_steer) * PR_FMIN(PR(1.0), dt * PR(10.0));
         c->steer_u1 = c->pl_steer_lock > 0 ? c->pl_steer / c->pl_steer_lock : 0;
@@ -1444,12 +1465,13 @@ void integrate(const PhysInput *in, preal dt, int passes, int direct_steer) {
         int fr = failure_rate();
         g_brake_wear_k = fr == 0 ? PR(0.0) : fr >= 2 ? g_fail_scale : PR(1.0);
     }
-    if (mb_player(c)) mb_sync_in(c);
+    if (mb_on(c)) mb_sync_in(c);
     tank_apply(c);
-    if (mb_player(c)) mb_call(c, 1);
-    if (mb_player(c) && !direct_steer) tyre_lanes_begin();
+    if (mb_on(c)) mb_call(c, 1);
+    if (mb_on(c) && !direct_steer) tyre_lanes_begin();
     pp_lap(PP_CALL);
     PCOPY(v0, c->pl_vel, 3);
+    if (direct_steer == 2) PCOPY(g_full_v0, v0, 3);
     pl_publish(c);
     for (i = 0; i < passes; i++) {
         preal h, fuel0;
@@ -1472,12 +1494,28 @@ void integrate(const PhysInput *in, preal dt, int passes, int direct_steer) {
             g_brake_in = brake;
             g_throttle_in = throttle;
         }
+        if (direct_steer == 2) {
+            /* An AI car on the player's model: the hook of an external driver (PhysStepHook, phys_set_step_hook) gives
+               the controls of this step from a copy of the call's (a hook that changes nothing changes nothing); then
+               the steering, a share of the AI's lock (SteerLockRange's top, the AI object's), taken at once. */
+            if (g_step_hook.before) {
+                pin = *in;
+                g_step_hook.before(g_step_hook.ctx, c->mb_id, &pin, c->clock);
+                pi = &pin;
+                throttle = pin.throttle;
+                brake = pin.brake;
+                c->handbrake = pin.handbrake;
+            }
+            c->pl_steer = (preal)(pi->steer < -1.0f ? -1.0f : pi->steer > 1.0f ? 1.0f : pi->steer) * (preal)c->steer_lock;
+            c->steer_u1 = c->pl_steer_lock > 0 ? c->pl_steer / c->pl_steer_lock : 0;
+        }
         g_pass_cmd = direct_steer ? 0 : pi;
-        player_step(c, pi, i == 0 ? in : 0, h, throttle, brake, direct_steer);
+        player_step(c, pi, i == 0 ? pi : 0, h, throttle, brake, direct_steer);
         g_pass_cmd = 0;
         if (!direct_steer && g_head.on) head_step(c, h);
         after_pass(c, h, fuel0);
         pl_publish(c);
+        if (direct_steer == 2 && g_step_hook.after) g_step_hook.after(g_step_hook.ctx, c->mb_id, c->clock);
         pp_lap(PP_PASS);
         /* Effects (spec_effets 7.1): the player's backfire, checked at every step of a gear change. */
         if (!direct_steer) fx_backfire_player(c);
@@ -1488,8 +1526,9 @@ void integrate(const PhysInput *in, preal dt, int passes, int direct_steer) {
         if (++c->coll_steps % COLL_STEPS == 0) {
             preal t_in = h * (preal)(i + 1);
             /* The instant of its step, into the call: a line its pass meets is timed from it (trig_part_of). */
-            g_pass_tin = t_in;
-            if (direct_steer || !general_pass(t_in)) {
+            /* A car on the player's model: its pass waits for its turn in the tick (physics_ai_full.c full_call_end). */
+            if (direct_steer != 2) g_pass_tin = t_in;
+            if (direct_steer != 2 && (direct_steer || !general_pass(t_in))) {
                 /* No general pass (no field): the objects' advance and their pass around the player's. */
                 if (!direct_steer && g_obj_advance) g_obj_advance(t_in);
                 player_pass_here(c, direct_steer);
@@ -1500,6 +1539,8 @@ void integrate(const PhysInput *in, preal dt, int passes, int direct_steer) {
         }
     }
     tyre_lanes_end();
+    /* A car on the player's model: the rest of its call at its turn in the tick (full_call_end). */
+    if (direct_steer == 2) return;
     car_accel_end(c, dt, v0);
     end_of_call(c, dt);
     /* Between calls the car keeps Mass + fuel at the setup's CG and the HDV inertia, as the AI copies and the AI
@@ -1508,7 +1549,7 @@ void integrate(const PhysInput *in, preal dt, int passes, int direct_steer) {
     PR_PL_N(c->pl_cg, c->pl_cg_set, 3);
     PMEMCPY(c->inertia, c->inertia0, sizeof(c->inertia));
     /* The multibody body's velocity as the Car gives it, at this CG; its own feelers given back. */
-    if (mb_player(c)) mb_call(c, 0);
+    if (mb_on(c)) mb_call(c, 0);
     pp_lap(PP_CALL);
     g_pp_calls++;
 }
@@ -1605,8 +1646,8 @@ void phys_fx(PhysFx *out) {
         out->vc[i] = c->ai_body && !w->contact ? 0 : w->vc;
         out->wet[i] = c->ai_body ? 0 : w->wet;
         out->ter[i] = w->terrain;
-        if (mb_player(c)) {
-            const MbBody *wb = &g_mb.s.b[g_mb.wheel[i]];
+        if (mb_on(c)) {
+            const MbBody *wb = &mb_of(c)->s.b[mb_of(c)->wheel[i]];
             mbr3(wb->x, out->hub[i]);
             mbr3(wb->v, out->hub_vel[i]);
             continue;

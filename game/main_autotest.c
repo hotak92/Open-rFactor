@@ -862,6 +862,8 @@ void autotest_log(void) {
         for (k = 0; k < PHYS_DEF_MAX; k++) {
             if (ai_vehicle_line(k, line, sizeof(line))) log_line(line);
         }
+        /* ~AI Player Physics: the cars on the player's model and their models (nothing with the choice off). */
+        if (phys_full_note(line, sizeof(line))) log_line(line);
         for (k = 0; k < race_field_n(); k++) {
             char row[200];
             if (!apps_monitor_line(k, row, sizeof(row))) break;

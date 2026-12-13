@@ -616,10 +616,10 @@ void phys_harness_mb_kin(void) {
             int w2[2] = {il, ir};
             double up[2] = {e, e}, dn[2] = {-e, -e}, lu[4], ld[4], rl[2], rr2[2];
             double phi = 1e-4, ru[2] = {0.5 * t * phi, -0.5 * t * phi}, rd[2] = {-0.5 * t * phi, 0.5 * t * phi};
-            if (!kin_carrier(m->carrier[il], w2, up, 2, lu, 0, 0) || !kin_carrier(m->carrier[il], w2, dn, 2, ld, 0, 0)) continue;
+            if (!kin_carrier(&g_car, m->carrier[il], w2, up, 2, lu, 0, 0) || !kin_carrier(&g_car, m->carrier[il], w2, dn, 2, ld, 0, 0)) continue;
             rl[0] = -(lu[il] - ld[il]) / (2 * e);
             rl[1] = -(lu[ir] - ld[ir]) / (2 * e);
-            if (!kin_carrier(m->carrier[il], w2, ru, 2, lu, 0, 0) || !kin_carrier(m->carrier[il], w2, rd, 2, ld, 0, 0)) continue;
+            if (!kin_carrier(&g_car, m->carrier[il], w2, ru, 2, lu, 0, 0) || !kin_carrier(&g_car, m->carrier[il], w2, rd, 2, ld, 0, 0)) continue;
             rr2[0] = (lu[il] - ld[il]) / (2 * phi);
             rr2[1] = (lu[ir] - ld[ir]) / (2 * phi);
             kroll[ax] = c->w[il].leg.k * rr2[0] * rr2[0] + c->w[ir].leg.k * rr2[1] * rr2[1] + K * (rr2[1] - rr2[0]) * (rr2[1] - rr2[0]);
@@ -632,7 +632,7 @@ void phys_harness_mb_kin(void) {
             for (k2 = 0; k2 < 2; k2++) {
                 int w = il + k2;
                 double lu[4], ld[4], au[4][3], ad[4][3], up = e, dn = -e;
-                if (!kin_carrier(m->carrier[w], &w, &up, 1, lu, au, 0) || !kin_carrier(m->carrier[w], &w, &dn, 1, ld, ad, 0)) break;
+                if (!kin_carrier(&g_car, m->carrier[w], &w, &up, 1, lu, au, 0) || !kin_carrier(&g_car, m->carrier[w], &w, &dn, 1, ld, ad, 0)) break;
                 mr[k2] = -(lu[w] - ld[w]) / (2 * e);
                 /* Negative camber gained in bump, degrees per cm (the top towards the car is negative camber). */
                 cam[k2] = ((w & 1) ? -1.0 : 1.0) * (sim_asin(au[w][1]) - sim_asin(ad[w][1])) / (2 * e) * (180.0 / 3.14159265358979) / 100.0;

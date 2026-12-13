@@ -175,7 +175,7 @@ void phys_wheel_contact(int *attached, int *loose) {
    wheels off the ground only): nothing of the lattice's cache or counters. The game tries the tyre's last triangle
    first (spec_ia_pneus 3.8): that changes which triangle is found, never whether one is. */
 static int mb_surface_under(Car *c, int i) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     const MbBody *wb = &m->s.b[m->wheel[i]];
     float cw[3], axis[3], a[3], e[3], low[3], r, p = m->grid_p[i], gy, l;
     int k;
@@ -212,7 +212,7 @@ void phys_wheel_surface(int *attached, int *none) {
         const Wheel *w = &c->w[i];
         if (c->dmg.wheel_off[i]) continue;
         r++;
-        if (mb_player(c)) {
+        if (mb_on(c)) {
             if (!w->ground && !mb_surface_under(c, i)) s++;
         } else if (c->ai_body) {
             if (!w->ground_tri) s++;
@@ -269,7 +269,7 @@ void phys_pose_angles(float ang[3]) {
 void phys_recover(const float pos[3], const float ang[3]) {
     Car *c = &g_car;
     int i;
-    if (mb_player(c)) mb_halt(c);
+    if (mb_on(c)) mb_halt(c);
     memset(c->vel, 0, sizeof(c->vel));
     memset(c->avel, 0, sizeof(c->avel));
     angles_rot(ang, c->rot);
@@ -376,7 +376,7 @@ void phys_cg_world(float out[3]) {
     float cg[3];
     int k;
     memcpy(cg, g_car.cg, sizeof(cg));
-    if (mb_player(&g_car)) mb_body_cg_of(cg);
+    if (mb_on(&g_car)) mb_body_cg_of(&g_car, cg);
     sim_to_world(g_car.rot, cg, out);
     for (k = 0; k < 3; k++) out[k] += g_car.pos[k];
 }
@@ -612,7 +612,8 @@ float phys_ai_brake_max(void) {
         const Wheel *w = &c->w[i];
         float r = w->ai_radius > 0.05f ? w->ai_radius : ai_radius_static(c, i), need;
         if (!(w->ai_brake > 1.0f)) continue;
-        need = (r * w->ai_fmax + (w->driven ? eb : 0)) / w->ai_brake;
+        /* An AI car on the player's model: its player tyre's force ceiling at its last evaluation. */
+        need = (r * (c->ai_full ? (float)w->fmax : w->ai_fmax) + (w->driven ? eb : 0)) / w->ai_brake;
         if (need > best) best = need;
     }
     if (best > 1.0f) best = 1.0f;
@@ -647,6 +648,10 @@ int phys_ai_gear(void) {
     float up;
     if (!g_loaded) return PHYS_NO_GEAR;
     if (c->shift_timer > 0) return PHYS_NO_GEAR;
+    /* An AI car on the player's model (docs/AI_PLAYER_PHYSICS.md): the player's automatic box shifts its forward gears;
+       the controller asks only out of neutral or reverse, by the gear asked for (its gear reads 0 through every
+       change of the player's box, where the object's would read the gear it leaves). */
+    if (c->ai_full) return c->shift_target <= 0 ? c->shift_target + 1 : PHYS_NO_GEAR;
     if (c->gear <= 0) return c->gear + 1;
     /* No new shift while a clutch closes after the last one (the player's driveline, or the AI launch). */
     if (c->ease_timer > 0 || c->clutch < 0.99f) return PHYS_NO_GEAR;

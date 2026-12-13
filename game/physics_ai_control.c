@@ -46,9 +46,14 @@ static float ai_upshift_w(const Car *c) {
     return (float)((double)c->ai_lim_w * (frac > 0.1f ? hdv_d("CONTROLS", "UpshiftAlgorithm", 0.975) : 0.975));
 }
 
+static void ai_consts(Car *c);
+static void launch_prepare(Car *c, float u, float nu);
+
 static void ai_mark(Car *c) {
     c->ai_body = 1;
     c->pl_car = 0;
+    /* No model of the player's kind: a state copied from one (the player's, as a template) never reaches it (mb_of). */
+    c->mb_id = 0;
     /* The object's CG (ai_cg): its passes, its collisions and its pose turn about it. */
     memcpy(c->cg, c->ai_cg, sizeof(c->cg));
     {
@@ -64,6 +69,12 @@ static void ai_mark(Car *c) {
             w->ai_radius = ai_radius_mount(c, i);
         }
     }
+    ai_consts(c);
+}
+
+/* What the AI's controller and tables read of an AI car beside its object: the AI tyre model, the object's engine
+   speeds, the fuel's factor, the AI's steering lock. An AI car on the player's model has them too (ai_full_prepare). */
+static void ai_consts(Car *c) {
     g_ai_tire_model = settings_value("AI Tire Model", 0.4f);
     {
         /* The object's engine speeds (spec_ai_physics 28.6), in rad/s from the file's values the game converts at the
@@ -126,6 +137,13 @@ static void launch_prepare(Car *c, float u, float nu) {
     rate = c->clutch_rate * c->clutch_torque / sim_fmaxf(peak, 0.001f);
     c->launch_rate = rate * (1.0f + nu * 0.33333334f);
     c->launch_on = 0;
+}
+
+/* An AI car on the player's model (physics_ai_full.c phys_full_make): the AI's constants and its launch draws, its
+   body left the player's kind. */
+void ai_full_prepare(Car *c, float u, float nu) {
+    ai_consts(c);
+    launch_prepare(c, u, nu);
 }
 
 void phys_ai_launch(float u, float nu) {
@@ -311,8 +329,8 @@ static void pose_moving(Car *c) {
     starter_launch(c, 1);
     pl_publish(c);
     c->brake_hold = 0;
-    if (mb_player(c)) {
-        MbSys *s = &g_mb.s;
+    if (mb_on(c)) {
+        MbSys *s = &mb_of(c)->s;
         static const mbreal zero[3] = {0, 0, 0};
         /* The frozen bodies moved as one onto the new pose, then each given the body's velocity and no spin. */
         mb_sync_in(c);

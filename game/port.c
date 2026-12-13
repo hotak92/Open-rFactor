@@ -117,6 +117,7 @@ static const PortDef k_port[PORT_CHOICES] = {
     [PORT_SAFETY_CAR_PICKUP] = {"~Safety Car Pickup", 1.0f, NAN, 1.0f},
     [PORT_AI_CAREFUL_IN_LANE] = {"~AI Careful In Pit Lane", 1.0f, NAN, 1.0f},
     [PORT_AI_WEATHER_TYRES] = {"~AI Weather Tyre Stops", 1.0f, NAN, 1.0f},
+    [PORT_AI_PLAYER_PHYSICS] = {"~AI Player Physics", 0.0f, NAN, 0.0f},
     [PORT_ANIMATED_PIT_CREW] = {"~Animated Pit Crew", 2.0f, NAN, 2.0f},
     [PORT_PIT_CREW_LOW_MODEL] = {"~Pit Crew Low Model", 1.0f, NAN, 0.0f},
     [PORT_PIT_CREW_CPU_SKINNING] = {"~Pit Crew CPU Skinning", 0.0f, NAN, 0.0f},

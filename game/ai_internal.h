@@ -724,6 +724,7 @@ extern Bot *g_bot;
 extern Opp *g_opp;
 extern int g_count;
 extern int g_ai_no_player;
+extern int g_ai_full; /* ~AI Player Physics for this session (ai_set_full_physics) */
 extern int g_ro_head, g_ro_n;
 void bot_wipe(Bot *b);
 extern float g_ai_run;

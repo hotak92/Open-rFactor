@@ -48,6 +48,7 @@ PHYSICS = ("game/physics.c",
            "game/physics_state.c",
            "game/physics_ai_control.c",
            "game/physics_ai_caps.c",
+           "game/physics_ai_full.c",
            "game/physics_resim.c")
 SOURCES = PHYSICS + ("game/mbody.c", "game/mbody_vector.c", "game/mbody_unrolled.c")
 OUT = "game/physrp_names.h"

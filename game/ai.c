@@ -61,6 +61,8 @@ Opp *g_opp = g_opp0;
 int g_count;
 /* A session without the local player's car (the kiosk; ai_set_no_player) and Autocalibrate AI Mode's tables (below). */
 int g_ai_no_player;
+/* ~AI Player Physics (ai_set_full_physics): the field's cars planted on the player's physics. */
+int g_ai_full;
 /* The running order's ring (order_step): its head, -1 to make it again, and its count of cars. */
 int g_ro_head = -1, g_ro_n;
 

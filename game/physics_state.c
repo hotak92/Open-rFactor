@@ -156,7 +156,7 @@ void phys_halt(void) {
     memset(g_car.vel, 0, sizeof(g_car.vel));
     memset(g_car.avel, 0, sizeof(g_car.avel));
     for (i = 0; i < 4; i++) g_car.w[i].omega = 0;
-    if (mb_player(&g_car)) mb_halt(&g_car);
+    if (mb_on(&g_car)) mb_halt(&g_car);
 }
 
 void phys_pose(float pos[3], float rot[9]) {
@@ -241,7 +241,7 @@ void phys_body(float pos[3], float rot[9], float vel[3]) {
 
 void phys_wheels(float steer[4], float roll[4], float offset[4][3]) {
     int i;
-    if (mb_player(&g_car)) {
+    if (mb_on(&g_car)) {
         pl_take(&g_car);
         mb_wheels(&g_car, steer, offset);
         for (i = 0; i < 4; i++) roll[i] = g_car.w[i].roll;
@@ -395,7 +395,7 @@ void probe_car(const Car *c, PhysProbe *out) {
         out->wheel_load[i] = w->load;
         if (!w->contact) out->wheel_defl[i] = 0;
         else if (c->ai_body) out->wheel_defl[i] = w->x * w->tyre_rate / (w->spring + w->tyre_rate) * w->motion_ratio;
-        else if (mb_player(c)) out->wheel_defl[i] = w->xs;
+        else if (mb_on(c)) out->wheel_defl[i] = w->xs;
         else out->wheel_defl[i] = w->xs * w->motion_ratio;
         out->brake_temp[i] = (float)(w->brake_temp - PL_KELVIN); /* deg C, as the oil's below */
         out->tread_temp[i] = w->tread_temp;
@@ -441,7 +441,7 @@ int ffb_surface(const Car *c, int i) {
     const Wheel *w = &c->w[i];
     const TrackTerrain *t;
     if (c->dmg.wheel_off[i]) return -1;
-    t = mb_player(c) ? g_mb.wheel_ter[i] : w->ground ? w->terrain : 0;
+    t = mb_on(c) ? mb_of(c)->wheel_ter[i] : w->ground ? w->terrain : 0;
     return t ? t->sound : -1;
 }
 

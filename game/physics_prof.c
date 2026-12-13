@@ -138,8 +138,16 @@ static void ab_checked(MbSys *s) {
     ab_set(s);
 }
 
-/* The player's solve: during the check both forms, compared (the older form's results kept); then the form chosen. */
+/* The player's solve: during the check both forms, compared (the older form's results kept); then the form chosen.
+   The model of an AI car on the player's model takes the player's chosen form and keeps out of the trial (the same
+   bits whichever form: the check above). */
 void player_solve(MbSys *s) {
+    if (s != &g_mb.s) {
+        s->compact = g_mb.s.compact;
+        s->vform = g_mb.s.vform;
+        mb_solve(s);
+        return;
+    }
     if (g_ab.vleft > 0) {
         int bad = mb_solve_check(s);
         g_ab.vchk++;

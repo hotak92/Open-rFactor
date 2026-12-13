@@ -58,6 +58,10 @@ void ai_set_no_player(int on) {
     g_ai_no_player = on != 0;
 }
 
+void ai_set_full_physics(int on) {
+    g_ai_full = on != 0;
+}
+
 int ai_learning(void) {
     return g_learning;
 }

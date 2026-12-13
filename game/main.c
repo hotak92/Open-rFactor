@@ -2229,6 +2229,11 @@ int main(void) {
     net_shutdown();
     apps_exit_save();
     race_unload();
+    {
+        /* ~AI Player Physics: the models made and freed over the run (as many freed as made). */
+        char note[256];
+        if (phys_full_note(note, sizeof(note))) log_line(note);
+    }
     sound_shutdown();
     ui_shutdown();
     movie_set_library(0);

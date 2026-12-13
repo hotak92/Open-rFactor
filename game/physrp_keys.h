@@ -38,8 +38,9 @@
     "Throttle Control", \
     "Tire Wear Multiplier",
 
-#define PHYSRP_PORT_COUNT 19
+#define PHYSRP_PORT_COUNT 20
 #define PHYSRP_PORTS \
+    PORT_AI_PLAYER_PHYSICS, \
     PORT_AQUAPLANING, \
     PORT_DRY_LINE, \
     PORT_HUB_DAMAGE, \

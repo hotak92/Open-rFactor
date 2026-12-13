@@ -162,15 +162,21 @@ void capture(Bot *b) {
 void plant(Bot *b) {
     AiVeh *const AV = veh_sel(b);
     PhysInput in;
+    /* ~AI Player Physics: every car of the field but the safety car (docs/AI_PLAYER_PHYSICS.md). */
+    int full = g_ai_full && b != sc_bot();
+    /* A car planted again: the model of its last state goes (phys_full_free; nothing without one). */
+    phys_full_free(b->car);
     if (AV->tmpl) phys_state_load(AV->tmpl);
     else if (g_hold) phys_state_load(g_hold);
     /* AI Power Calibration: gearing with bit 2, full-throttle torque with bit 1. */
-    phys_gear_skill((g_calib & 2) ? skill_scale() : 1.0f);
-    phys_power_skill((g_calib & 1) ? skill_scale() : 1.0f);
-    /* Launch rpm and clutch rate drawn once per car: the shared table's next u, then its next nu. */
+    /* (not on the player's physics: its body is the human's, skill or not) */
+    phys_gear_skill(!full && (g_calib & 2) ? skill_scale() : 1.0f);
+    phys_power_skill(!full && (g_calib & 1) ? skill_scale() : 1.0f);
+    /* Launch rpm and clutch rate drawn once per car: the shared table's next u, then its next nu. On the player's
+       physics, its model made (an AI copy as before when its PM gives no car the model can run). */
     {
         float lu = particles_u(), lnu = particles_nu();
-        phys_ai_launch(lu, lnu);
+        if (!full || !phys_full_make(lu, lnu)) phys_ai_launch(lu, lnu);
     }
     /* Its vehicle's AI suspension, and new tyres (the game mounts them when it prepares an AI car: tread 1, cold). */
     phys_ai_rates(AV->even, AV->spring, AV->damp);
@@ -232,10 +238,12 @@ void ai_reset(void) {
     int i;
     g_hk.set = 0;
     for (i = 0; i < g_cap; i++) {
+        phys_full_free(g_bot[i].car);
         free(g_bot[i].car);
         g_bot[i].car = 0;
     }
     /* The player's car driven by the AI: its bot and its copy go with the session (race.c gave the car back first). */
+    phys_full_free(g_bot[PL_ID].car);
     free(g_bot[PL_ID].car);
     g_bot[PL_ID].car = 0;
     ai_player_session();
@@ -1033,6 +1041,7 @@ static int bot_make(int d, int on_grid, int *slot, int *place, int at) {
     float garage[3];
     char file[192];
     int team, spot = 0, placed, grid = -1;
+    phys_full_free(b->car);
     free(b->car);
     bot_wipe(b);
     file[0] = 0;

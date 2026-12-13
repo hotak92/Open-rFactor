@@ -192,6 +192,8 @@ static void learn_read_note(void);
 void start_field(int on_grid) {
     /* The AI reads the session's kind for its pit (the qualifying order in a race). */
     push_race_control();
+    /* ~AI Player Physics: local sessions only (docs/AI_PLAYER_PHYSICS.md, "The choice"). */
+    ai_set_full_physics(phys_full_wanted() && !net_active());
     ai_start(g_weekend.grid_slot, on_grid);
     field_sounds_prepare();
     pitboxes_update();

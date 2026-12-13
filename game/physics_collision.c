@@ -644,8 +644,9 @@ static void kick_state(Car *b, int id, const float imp[3], float j, const float 
         dl[k] = sim_dot3(b->rot + k * 3, imp) / j;
     }
     coll_last_impact(b, -j, pl);
-    if (b->ai_body && g_contact_hook) g_contact_hook(id, pl[2], b->ai_mech);
-    if (!b->ai_body) impact_damage(b, j, tl, dl, sound, 1);
+    if ((b->ai_body || b->ai_full) && g_contact_hook) g_contact_hook(id, pl[2], b->ai_mech);
+    /* The human's: reported to the results' Incident stream. An AI car on the player's model is spared as an AI car. */
+    if (!b->ai_body && !b->ai_full) impact_damage(b, j, tl, dl, sound, 1);
     else if (!g_ai_spared || b->pl_car) impact_damage(b, j, tl, dl, sound, 0);
     D = was;
 }
@@ -1107,8 +1108,8 @@ static void coll_impulses(Car *c, const CollPass *pass) {
                 for (k = 0; k < 3; k++) {
                     f[k] = COLL_RATE * q->j * q->e[k];
                     c->coll_f[k] += f[k];
-                    /* The same force goes to the force feedback's jolt, summed until phys_ffb. */
-                    g_ffb_jolt[k] += (double)f[k];
+                    /* The same force goes to the force feedback's jolt, summed until phys_ffb (the human's car only). */
+                    if (!c->ai_full) g_ffb_jolt[k] += (double)f[k];
                 }
                 sim_cross3(arm, f, t);
                 for (k = 0; k < 3; k++) c->coll_t[k] += t[k];
@@ -1148,11 +1149,12 @@ static void coll_impulses(Car *c, const CollPass *pass) {
                 }
             }
             /* An AI car touched by a car reacts, before the damage of the record (spec_contact 16.7, 16.9). */
-            if (o && pass->ai && g_contact_hook) g_contact_hook(pass->self_id, pl[2], c->ai_mech);
+            if (o && (pass->ai || c->ai_full) && g_contact_hook) g_contact_hook(pass->self_id, pl[2], c->ai_mech);
             /* A wing's or a part's record cuts a tyre by TireCutSharp. */
             g_dmg_kind = q->kind;
             g_dmg_grid = pass->self_grid;
-            if (!pass->ai) {
+            /* An AI car on the player's model: the AI's damage rule (spared as an AI car), no record of the human's. */
+            if (!pass->ai && !c->ai_full) {
                 /* What the record met, for the results' Incident stream (the player's own records): the other car, the
                    object, or the track (113 when its block grips, Dry > 0; else 114, Immovable). */
                 g_imp_kind = o ? PHYS_REC_CAR : q->obj >= 0 ? PHYS_REC_OBJECT : (q->ter && q->ter->dry > 0) ? PHYS_REC_TRACK : PHYS_REC_IMMOVABLE;

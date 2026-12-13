@@ -40,6 +40,30 @@
 
 MbCar g_mb;
 
+/* ---------- the model of each car ----------
+   An AI car on the player's model (physics_ai_full.c) has a model of its own, found from its mb_id: 1 is the player's
+   (g_mb), 2 and above one of g_mb_models. A slot reused takes another generation (2048 of them) in its id, so a Car
+   copied elsewhere and loaded again with an old id finds no model. The models are made and freed between steps. */
+MbCar **g_mb_models;
+int g_mb_made, g_mb_freed;
+int g_mb_room;
+unsigned short *g_mb_gen;
+
+MbCar *mb_of(const Car *c) {
+    int id = c ? c->mb_id : 0, slot;
+    MbCar *m;
+    if (id == 1) return &g_mb;
+    slot = (id - 2) & 0xfffff;
+    if (id < 2 || slot >= g_mb_room || !g_mb_models) return 0;
+    m = g_mb_models[slot];
+    return m && m->id == id ? m : 0;
+}
+
+int mb_on(const Car *c) {
+    const MbCar *m = mb_of(c);
+    return c->mb && !c->ai_body && m != 0 && m->on;
+}
+
 /* ---------- the multibody model in motion ---------- */
 
 void mbr3(const mbreal a[3], float o[3]) {
@@ -51,7 +75,7 @@ void mbr3(const mbreal a[3], float o[3]) {
 /* The Car's pose from the body (after every stage): pos the model's origin, the axes, the angular velocity, vel the
    velocity of the body's point at Car.cg. */
 void mb_sync_out(Car *c) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     const MbBody *b = &m->s.b[m->body];
     preal bm_w[3], cg_rel[3], arm[3], wv[3];
     int k;
@@ -74,8 +98,8 @@ void mb_sync_out(Car *c) {
 
 void wheel40(const Car *c, int i, float hub[3]) {
     memcpy(hub, c->w[i].hub, 3 * sizeof(float));
-    if (mb_player(c) && i >= 0 && i < 4) {
-        const MbBody *w = &g_mb.s.b[g_mb.wheel[i]];
+    if (mb_on(c) && i >= 0 && i < 4) {
+        const MbBody *w = &mb_of(c)->s.b[mb_of(c)->wheel[i]];
         float d[3];
         int k;
         if (!w->on) return;
@@ -88,7 +112,7 @@ void wheel40(const Car *c, int i, float hub[3]) {
    (camber and toe of an axle wheel, a bend) and by its spin angle about x; its angular velocity the carrier's plus the
    spin (the port's omega > 0 rolls forward, about -x); its position and velocity left to the ball joint. */
 void mb_repose(Car *c) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     MbSys *s = &m->s;
     int i, k;
     for (i = 0; i < 4; i++) {
@@ -115,16 +139,16 @@ void mb_repose(Car *c) {
 }
 
 static void mb_place_pose(Car *c, const mbreal (*px)[3], const mbreal (*pr)[9]);
-static void mb_hub_place(int i);
+static void mb_hub_place(Car *c, int i);
 
 /* Every body at the static pose around the Car's body pose, all moving with the body (placement, setup change). */
 void mb_place(Car *c) {
-    mb_place_pose(c, (const mbreal (*)[3])g_mb.px, (const mbreal (*)[9])g_mb.pr);
+    mb_place_pose(c, (const mbreal (*)[3])mb_of(c)->px, (const mbreal (*)[9])mb_of(c)->pr);
 }
 
 /* Every body at the given pose (relative to the body's CG, in its axes) around the Car's body pose. */
 static void mb_place_pose(Car *c, const mbreal (*px)[3], const mbreal (*pr)[9]) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     MbSys *s = &m->s;
     mbreal xb[3], rb[9], vb[3], wb[3];
     preal bm_w[3], cg_rel[3], arm[3], wv[3];
@@ -155,7 +179,7 @@ static void mb_place_pose(Car *c, const mbreal (*px)[3], const mbreal (*pr)[9]) 
     }
     for (i = 0; i < 4; i++) {
         if (c->dmg.wheel_off[i]) s->b[m->wheel[i]].on = 0;
-        else mb_hub_place(i);
+        else mb_hub_place(c, i);
         memset(m->grid[i], 0, sizeof(m->grid[i]));
         memset(m->corner[i], 0, sizeof(m->corner[i]));
     }
@@ -166,7 +190,7 @@ static void mb_place_pose(Car *c, const mbreal (*px)[3], const mbreal (*pr)[9]) 
 /* What moved the Car since the model wrote it (a placement of the port's, the collision pass's correction, the harness)
    moves every body the same way: the pose as one rigid move, the velocities as one rigid change of the body's. */
 void mb_sync_in(Car *c) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     MbSys *s = &m->s;
     MbBody *bd = &s->b[m->body];
     int i, k;
@@ -253,7 +277,7 @@ void mb_sync_in(Car *c) {
 /* The rack (spec 9.2), once per step: the body end of each steering bar moves along x by G_i f, f = u1 L(v) / L_max;
    the wheels' angles follow from the links. */
 static void mb_rack(Car *c) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     preal f = c->steer_max > PR(1e-4) ? c->pl_steer / c->steer_max : 0;
     int i;
     for (i = 0; i < 2; i++) {
@@ -271,29 +295,29 @@ static void mb_rack(Car *c) {
    hinge's carrier side axis with them, so the hinge holds the bent wheel. */
 /* ~Hub Damage (HubRule): the hub's shift as built into wheel i's ball joint (shift, the car's axes), in its carrier's
    axes at their static pose. */
-static void mb_hub_local(int i, const preal shift[3], mbreal out[3]) {
+static void mb_hub_local(const MbCar *m, int i, const preal shift[3], mbreal out[3]) {
     mbreal sh[3];
     int k;
     for (k = 0; k < 3; k++) sh[k] = (mbreal)shift[k];
-    mb_to_local(g_mb.pr[g_mb.carrier[i]], sh, out);
+    mb_to_local(m->pr[m->carrier[i]], sh, out);
 }
 
 /* ~Hub Damage: a wheel placed at its static pose about its carrier taken to its ball joint's point as the hub's shift set
    it (a placement, mb_place_pose). */
-static void mb_hub_place(int i) {
-    MbCar *m = &g_mb;
+static void mb_hub_place(Car *c, int i) {
+    MbCar *m = mb_of(c);
     MbBody *wb = &m->s.b[m->wheel[i]];
     const MbBody *cb = &m->s.b[m->carrier[i]];
     mbreal dl[3], dw[3];
     int k;
     if (m->hub_at[i][0] == 0 && m->hub_at[i][1] == 0 && m->hub_at[i][2] == 0) return;
-    mb_hub_local(i, m->hub_at[i], dl);
+    mb_hub_local(m, i, m->hub_at[i], dl);
     mb_to_world(cb->r, dl, dw);
     for (k = 0; k < 3; k++) wb->x[k] += dw[k];
 }
 
 static void mb_bend(Car *c, int i) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     MbCon *h = &m->s.c[m->jhinge[i]];
     const Damage *dm = &c->dmg;
     preal toe = dm->bend[i], cam = dm->bend_camber[i];
@@ -308,8 +332,8 @@ static void mb_bend(Car *c, int i) {
         MbBody *wb = &m->s.b[m->wheel[i]];
         const MbBody *cb = &m->s.b[m->carrier[i]];
         mbreal *cp = bj->p == m->carrier[i] ? bj->lp : bj->ln, dn[3], dl[3], mv[3], dw[3];
-        mb_hub_local(i, dm->hub_shift[i], dn);
-        mb_hub_local(i, m->hub_at[i], dl);
+        mb_hub_local(m, i, dm->hub_shift[i], dn);
+        mb_hub_local(m, i, m->hub_at[i], dl);
         for (k = 0; k < 3; k++) {
             cp[k] = m->ball0[i][k] + dn[k];
             mv[k] = dn[k] - dl[k];
@@ -365,8 +389,7 @@ static int tyre_ground_any(int lane, preal x, preal y, preal z, int *tri, preal 
     return r;
 }
 
-static MbGridPt *mb_probe(int wheel, int corner, int ix, int iz, preal top, int hint, int lane) {
-    MbCar *m = &g_mb;
+static MbGridPt *mb_probe(MbCar *m, int wheel, int corner, int ix, int iz, preal top, int hint, int lane) {
     MbGridPt *g = corner ? &m->corner[wheel][(((unsigned)(ix + 0x30000000) / 3u) & 3u) + 4u * (((unsigned)(iz + 0x30000000) / 3u) & 3u)]
                          : &m->grid[wheel][(ix & 7) + 8 * (iz & 7)];
     if (!(g->ok && g->ix == ix && g->iz == iz && g->hint == hint && (!g->tri || g->base <= top) && (g->kept || top <= g->top))) {
@@ -406,11 +429,11 @@ static MbGridPt *mb_probe(int wheel, int corner, int ix, int iz, preal top, int 
 /* A lattice point's height with its material's relief (spec_pneu_joueur 3.14), in the game's two forms: for the
    material of the first corner's triangle the two terms are each scaled, then added; for another material the two
    sines are added, then scaled. */
-static preal mb_point_y(int wheel, MbGridPt *g, const TrackTerrain *first) {
+static preal mb_point_y(const MbCar *m, int wheel, MbGridPt *g, const TrackTerrain *first) {
     int form = first && g->ter == first ? 1 : 2;
     if (g->form != form) {
         const TrackTerrain *t = g->ter;
-        preal p = g_mb.grid_p[wheel], x = (preal)g->ix * p, z = (preal)g->iz * p, k = relief_k(t), a = PR(0.25) * t->bump_amp;
+        preal p = m->grid_p[wheel], x = (preal)g->ix * p, z = (preal)g->iz * p, k = relief_k(t), a = PR(0.25) * t->bump_amp;
         if (a == 0) g->y = g->base;
         else if (form == 1) g->y = PR_SIN(k * z) * a + PR_SIN(k * x) * a + g->base;
         else g->y = (PR_SIN(z * k) + PR_SIN(x * k)) * a + g->base;
@@ -480,9 +503,9 @@ typedef struct {
 
 /* The lens's deepest point in the 18 triangles of the lattice pts (mb_contact): its depth, 0 without one,
    and the point P. */
-static preal mb_lens_deepest(int lane, int i, const MbLens *lens, preal pts[4][4][3], const preal low[3], preal p,
+static preal mb_lens_deepest(Car *c, int lane, int i, const MbLens *lens, preal pts[4][4][3], const preal low[3], preal p,
                              int col0, int row0, preal P[3]) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     preal best = 0;
     int k;
     static const unsigned char order[9][2] = {{1, 1}, {0, 1}, {2, 1}, {1, 0}, {1, 2}, {0, 0}, {2, 0}, {0, 2}, {2, 2}};
@@ -573,7 +596,7 @@ static preal mb_lens_deepest(int lane, int i, const MbLens *lens, preal pts[4][4
    height + 0.1 m. The penetration of a triangle is the smaller of the two spheres'. Returns 0 without contact. */
 static int mb_contact(int lane, Car *c, int i, const preal cw[3], const preal axis[3], preal r, preal *depth, preal P[3], preal n[3],
                       const TrackTerrain **ter) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     MbLens lens = {.r1 = r, .r2 = 0, .cut = 0};
     preal p = m->grid_p[i], hw = PR(0.45) * c->tyre[i].pl_width, a[3], e[3], low[3], top, best;
     preal pts[4][4][3];
@@ -627,21 +650,21 @@ static int mb_contact(int lane, Car *c, int i, const preal cw[3], const preal ax
        before, the second and the third the first's, the fourth the third's. Their triangles are what the lattice's
        points try first, each the corner's on its side of the mesh; the first corner's becomes the tyre's. */
     {
-        const MbGridPt *c0 = mb_probe(i, 1, mx, mz, top, m->wheel_tri[i], lane);
+        const MbGridPt *c0 = mb_probe(m, i, 1, mx, mz, top, m->wheel_tri[i], lane);
         t00 = c0->tri;
         first = c0->ter;
     }
-    t10 = mb_probe(i, 1, mx + 3, mz, top, t00, lane)->tri;
-    t01 = mb_probe(i, 1, mx, mz + 3, top, t00, lane)->tri;
-    t11 = mb_probe(i, 1, mx + 3, mz + 3, top, t01, lane)->tri;
+    t10 = mb_probe(m, i, 1, mx + 3, mz, top, t00, lane)->tri;
+    t01 = mb_probe(m, i, 1, mx, mz + 3, top, t00, lane)->tri;
+    t11 = mb_probe(m, i, 1, mx + 3, mz + 3, top, t01, lane)->tri;
     m->wheel_tri[i] = t00;
     m->wheel_ter[i] = t00 ? first : 0;
     for (u = 0; u < 4; u++) {
         for (v = 0; v < 4; v++) {
             int far_x = col0 + u - mx >= 2, far_z = row0 + v - mz >= 2;
-            MbGridPt *g = mb_probe(i, 0, col0 + u, row0 + v, top, far_x ? (far_z ? t11 : t10) : (far_z ? t01 : t00), lane);
+            MbGridPt *g = mb_probe(m, i, 0, col0 + u, row0 + v, top, far_x ? (far_z ? t11 : t10) : (far_z ? t01 : t00), lane);
             pts[u][v][0] = (preal)(col0 + u) * p;
-            pts[u][v][1] = g->tri ? mb_point_y(i, g, first) : top - PR(100.0);
+            pts[u][v][1] = g->tri ? mb_point_y(m, i, g, first) : top - PR(100.0);
             pts[u][v][2] = (preal)(row0 + v) * p;
             tt[u][v] = g->ter;
             ttri[u][v] = g->tri;
@@ -661,7 +684,7 @@ static int mb_contact(int lane, Car *c, int i, const preal cw[3], const preal ax
        (its cache: no two of the 18 share a slot) and the distance of its plane are worked out first, all 18 (port: the
        Cortex-A9's VFP then overlaps the divisions instead of waiting for each before its test; a distance is used only
        where the triangle has a normal, as before), then the triangles are tried in the same order. */
-    best = mb_lens_deepest(lane, i, &lens, pts, low, p, col0, row0, P);
+    best = mb_lens_deepest(c, lane, i, &lens, pts, low, p, col0, row0, P);
     if (!(best > 0)) return 0;
     *depth = best;
     for (k = 0; k < 3; k++) n[k] = cw[k] - P[k];
@@ -828,8 +851,8 @@ int phys_water_wheels(float x[4], float z[4], float speed[4], float width[4]) {
         x[i] = z[i] = speed[i] = 0.0f;
         width[i] = c->tyre[i].width;
         if (!w->contact || c->dmg.wheel_off[i]) continue;
-        if (mb_player(c)) {
-            const MbBody *wb = &g_mb.s.b[g_mb.wheel[i]];
+        if (mb_on(c)) {
+            const MbBody *wb = &mb_of(c)->s.b[mb_of(c)->wheel[i]];
             mbr3(wb->x, p);
             mbr3(wb->v, v);
         } else {
@@ -917,11 +940,13 @@ preal wet_lookup(const float *lat, preal d) {
    + 0x3C is wp_path[1], spec_meteo 13; 0 in every installed AIW), and the lateral table at d_i. Without a line (no
    AIW): w_off for all four (a choice of the port). The AI does not see the table. */
 static void wheel_wetness_lat(Car *c) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     AidState *a = &c->aid;
     preal d[3], p[3];
     int i, k, n;
-    if (g_wx.wet_on == g_wx.wet_off) {
+    /* An AI car on the player's model reads the path's wetness as the AI does (docs/AI_PLAYER_PHYSICS.md, "What it
+       does"). */
+    if (g_wx.wet_on == g_wx.wet_off || c->ai_full) {
         for (i = 0; i < 4; i++) c->w[i].wet = g_wx.wet_on;
         return;
     }
@@ -951,7 +976,7 @@ static void wheel_wetness_lat(Car *c) {
 /* Then ~Aquaplaning (the port's): the standing water under each wheel body's centre (water.h), kept for the tyre
    (mb_tyre), the water filling the road's texture raising its wetness (aqua_eval). */
 void wheel_wetness(Car *c) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     int i;
     wheel_wetness_lat(c);
     if (g_dry && water_surface_present()) {
@@ -989,7 +1014,7 @@ typedef struct {
 /* The tyre's forces at its contact (mb_tyre). Slips over max(V, MinSpeed), V the hub's plane speed; the slip
    point C - n (r - d/2) on the wheel body. */
 static void mb_tyre_forces(Car *c, int i, double clock, const MbTyreContact *ct) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     Wheel *w = &c->w[i];
     const Tyre *ty = &c->tyre[i];
     MbBody *wb = &m->s.b[m->wheel[i]];
@@ -1096,9 +1121,9 @@ static void mb_tyre_forces(Car *c, int i, double clock, const MbTyreContact *ct)
         at[k] = ct->P[k] + ct->L[k] * trail;
         wb->f[k] += ct->n[k] * ct->fz;
     }
-    if (i < 2 && FFB_DETAIL)
+    if (i < 2 && FFB_CAR(c))
         ffb_tyre_detail(c, i, ct->P, ct->L, ct->n, ct->C, ct->f, ct->rt, fx, fy, ct->fz, trail, ct->d, ct->r, to.fmax, to.g, v, pv, ct->vC, ct->ax, ct->om, rs, den, ct->gamma, mus, anc ? anc_pa : 0, ms);
-    if (i < 2 && g_pad_detail) {
+    if (i < 2 && g_pad_detail && c->mb_id == 1) {
         /* the pad's column: the slips tyre_eval read and its peak slip, the force across the tyre on the body's
            right (-x) */
         g_pad_sx[i] = (float)(vcf / den);
@@ -1139,7 +1164,7 @@ static void mb_tyre_forces(Car *c, int i, double clock, const MbTyreContact *ct)
    self-aligning moment coming from that arm through the spindle and the steering bar; the rolling resistance as a
    torque on the wheel body, its axle's share going to the spin when the stage takes it (spec 6.4). */
 static void mb_tyre(Car *c, int i, double clock, int lane) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     MbSys *s = &m->s;
     Wheel *w = &c->w[i];
     const Tyre *ty = &c->tyre[i];
@@ -1151,7 +1176,7 @@ static void mb_tyre(Car *c, int i, double clock, int lane) {
     w->ground = 0;
     w->load = 0;
     if (i < 2) m->ffb_lat[i] = 0;
-    if (i < 2 && FFB_DETAIL) {
+    if (i < 2 && FFB_CAR(c)) {
         /* the port's force feedback: no force without a contact (kept: the bar's own, set after the solve) */
         float mb = g_ffbw[i].m_bar, ma = g_ffbw[i].m_applied, ml = g_ffbw[i].m_leg, ra = g_ffbw[i].ratio;
         memset(&g_ffbw[i], 0, sizeof(g_ffbw[i]));
@@ -1324,7 +1349,7 @@ static void mb_tyres(Car *c, double clock) {
     for (i = 0; i < 2; i++) {
         g_pp_tris += g_tlc[i].tris;
         g_pp_trimiss += g_tlc[i].trimiss;
-        g_mb.probes += g_tlc[i].probes;
+        mb_of(c)->probes += g_tlc[i].probes;
         c->fx_rim_mask |= g_tlc[i].rim;
     }
     if (ab) g_tab.us[two] += PP_NOW() - t0;
@@ -1335,7 +1360,7 @@ static void mb_tyres(Car *c, double clock) {
    lengths and half the third element on each leg of an axle whose two corners hold; +F n on the carrier at P_s, -F n
    on the body at P_b. */
 static void mb_legs(Car *c) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     MbSys *s = &m->s;
     MbBody *bd = &s->b[m->body];
     mbreal pa[4][3], pbw[4][3], nv[4][3];
@@ -1390,10 +1415,10 @@ static void mb_legs(Car *c) {
     }
     for (i = 0; i < 4; i++) {
         mbreal f[3];
-        if (i < 2 && FFB_DETAIL) g_ffbw[i].m_leg = 0;
+        if (i < 2 && FFB_CAR(c)) g_ffbw[i].m_leg = 0;
         if (!on[i]) continue;
         for (k = 0; k < 3; k++) f[k] = nv[i][k] * fl[i];
-        if (i < 2 && FFB_DETAIL) {
+        if (i < 2 && FFB_CAR(c)) {
             /* the port's force feedback: the leg's moment about the steering axis */
             double U[3], u[3], r[3], fd[3];
             if (ffb_axis(m, i, U, u)) {
@@ -1415,7 +1440,7 @@ static void mb_legs(Car *c) {
    spring, the impulses of the collision pass and of another car, the aids' efforts. The efforts on the body itself are
    summed about the Car's CG point as the port's functions give them, then moved to the body's CG. */
 static void mb_eval(Car *c, const StepCtl *ctl, double clock) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     MbSys *s = &m->s;
     MbBody *bd = &s->b[m->body];
     preal force[3] = {0, 0, 0}, torque[3] = {0, 0, 0}, cgc[3], up[3], fwd[3], arm[3], tq[3];
@@ -1497,7 +1522,7 @@ static void mb_eval(Car *c, const StepCtl *ctl, double clock) {
    z (T_e + F - T_g) of the turning parts, and on a driven rigid axle the driveshaft's torque taken off the axle about z
    and given to the body. */
 static void mb_drive(Car *c, const StepCtl *ctl, preal a) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     MbSys *s = &m->s;
     MbBody *bd = &s->b[m->body];
     TransIn ti;
@@ -1552,7 +1577,7 @@ static void mb_drive(Car *c, const StepCtl *ctl, preal a) {
 /* Torn wheels (spec 4.4, 6.5): the wheel body and its spindle parked at rest, their links disabled; a wheel back on
    (a repair) returns with its carrier to the static pose about the body. The bends, the tank's mass. */
 static void mb_state(Car *c) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     MbSys *s = &m->s;
     int i, ci, any = 0;
     for (i = 0; i < 4; i++) {
@@ -1608,7 +1633,7 @@ static void mb_state(Car *c) {
    from the start's velocities, the wheels put back on their carriers), the efforts at the middle, stage 2 over h from
    the start with the middle's. Returns the game's ratio over every body (spec_integrateur 2.2). */
 static preal mb_trial(Car *c, const StepCtl *ctl, const ScalarSave *s0, double t, preal h) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     MbSys *s = &m->s;
     mbreal r = 1;
     const MbBody *bd = &s->b[m->body];
@@ -1649,12 +1674,12 @@ static preal mb_trial(Car *c, const StepCtl *ctl, const ScalarSave *s0, double t
         MBPROF_ADD(3);
         pp_lap(PP_DRIVE);
         /* The port's force feedback: the efforts on the steered bodies before the links' reactions join them. */
-        if (FFB_DETAIL) ffb_applied_detail();
+        if (FFB_CAR(c)) ffb_applied_detail();
         player_solve(s);
         MBPROF_ADD(4);
     }
     /* The port's force feedback: the steering bars' moments with this solve's multipliers, at its evaluation's poses. */
-    if (FFB_DETAIL) ffb_bar_detail();
+    if (FFB_CAR(c)) ffb_bar_detail();
     for (i = 0; i < s->nb; i++) {
         MbBody *b = &s->b[i];
         if (!b->on) continue;
@@ -1691,7 +1716,7 @@ static preal mb_trial(Car *c, const StepCtl *ctl, const ScalarSave *s0, double t
 /* One step of the player's multibody car over h0 (spec_integrateur 2.1): the commands and the rack once, then trials
    until h0 is covered, each shortened once at most from the start's kept efforts. */
 void mb_step(Car *c, const PhysInput *in, const PhysInput *req, preal h0, preal throttle, preal brake, int direct) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     MbSys *s = &m->s;
     StepCtl ctl;
     double t = c->clock;
@@ -1775,12 +1800,12 @@ void mb_step(Car *c, const PhysInput *in, const PhysInput *req, preal h0, preal 
        the force feedback reads (phys_ffb). */
     if (m->steer[0] >= 0 && m->steer[1] >= 0) m->rack_force = (preal)(s->c[m->steer[0]].lam[0] - s->c[m->steer[1]].lam[0]);
     m->lat_hist[m->lat_n++ & 3] = PR(0.25) * (m->ffb_lat[0] + m->ffb_lat[1]);
-    if (g_ffb_detail) ffb_push(c);
-    if (g_pad_detail) pad_push(c);
+    if (g_ffb_detail && c->mb_id == 1) ffb_push(c);
+    if (g_pad_detail && c->mb_id == 1) pad_push(c);
     pl_publish(c);
     pp_lap(PP_STAGE);
     g_pp_steps++;
-    if (g_ab.on) ab_account(s, PP_NOW() - ab_t0, calls);
+    if (g_ab.on && s == &g_mb.s) ab_account(s, PP_NOW() - ab_t0, calls);
 }
 
 /* ---------- the multibody model and the rest of the port ---------- */
@@ -1790,8 +1815,8 @@ void mb_step(Car *c, const PhysInput *in, const PhysInput *req, preal h0, preal 
    differences, in double), then the legs' lengths and the wheels' axes. carrier: a body index; wheel heights dy for the
    wheels on it (one, or the two of the axle). q: the move found, the carrier's CG moved by q[0..2] and turned about it by the
    rotation vector q[3..5] (world). Returns 0 when it does not converge. */
-int kin_carrier(int carrier, const int *wheels, const double *dy, int nw, double len_out[4], double axis_out[4][3], double q_out[6]) {
-    const MbCar *m = &g_mb;
+int kin_carrier(const Car *c, int carrier, const int *wheels, const double *dy, int nw, double len_out[4], double axis_out[4][3], double q_out[6]) {
+    const MbCar *m = mb_of(c);
     const MbSys *s = &m->s;
     double x0[3], r0[9], o[6], wl[2][3], wy0[2];
     int bars[16], nb = 0, i, k, it, e;
@@ -1903,7 +1928,7 @@ int kin_carrier(int carrier, const int *wheels, const double *dy, int nw, double
    static pose, at rest, but the wheels: each goes 1 cm into its own ground, its carrier moved kinematically. The
    suspension settles in the first steps. */
 void mb_place_track(Car *c, float gy) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     float lo = 1.0e30f, dmin = 1.0e30f, ct[4][3], dl[4] = {-1.0e30f, -1.0e30f, -1.0e30f, -1.0e30f};
     int i, k, found = 0, tri;
     for (i = 0; i < 4; i++) {
@@ -1949,7 +1974,7 @@ void mb_place_track(Car *c, float gy) {
             if (dy[0] == 0 && (nw < 2 || dy[1] == 0)) continue;
             for (it = 0; it < 4; it++) {
                 double worst = 1;
-                if (!kin_carrier(cr, wl, dy, nw, len, 0, q)) break;
+                if (!kin_carrier(c, cr, wl, dy, nw, len, 0, q)) break;
                 /* The rebound limit: the leg's compression x = L0 - L not under x_r. */
                 for (e = 0; e < nw; e++) {
                     const MbLeg *lg = &m->leg[wl[e]];
@@ -1959,7 +1984,7 @@ void mb_place_track(Car *c, float gy) {
                 if (worst >= 1) break;
                 for (e = 0; e < nw; e++) dy[e] *= worst * 0.999;
             }
-            if (it == 4 || !kin_carrier(cr, wl, dy, nw, 0, 0, q)) continue;
+            if (it == 4 || !kin_carrier(c, cr, wl, dy, nw, 0, 0, q)) continue;
             {
                 /* The carrier and its wheels moved as one: p' = x0 + t + Q (p - x0). */
                 double rr[9], x0[3];
@@ -1984,7 +2009,7 @@ void mb_place_track(Car *c, float gy) {
 }
 
 void mb_halt(Car *c) {
-    MbSys *s = &g_mb.s;
+    MbSys *s = &mb_of(c)->s;
     int i;
     pl_take(c);
     for (i = 0; i < s->nb; i++) {
@@ -1998,33 +2023,33 @@ void mb_halt(Car *c) {
 }
 
 /* The body's CG in car space; the Car's CG put there for a call (its velocity then the body's). */
-void mb_body_cg_of(float cg[3]) {
+void mb_body_cg_of(const Car *c, float cg[3]) {
     int k;
-    for (k = 0; k < 3; k++) cg[k] = (float)g_mb.bm[k];
+    for (k = 0; k < 3; k++) cg[k] = (float)mb_of(c)->bm[k];
 }
 
 void mb_body_cg(Car *c) {
     int k;
     for (k = 0; k < 3; k++) {
-        c->pl_cg[k] = g_mb.bm[k];
-        c->cg[k] = (float)g_mb.bm[k];
+        c->pl_cg[k] = mb_of(c)->bm[k];
+        c->cg[k] = (float)mb_of(c)->bm[k];
     }
 }
 
 /* The body's mass of the player's multibody car (the game's car +0x1E28); the Car's mass without the model. */
 preal mb_body_mass_of(const Car *c) {
-    return mb_player(c) ? g_mb.mb_body : c->mass;
+    return mb_on(c) ? mb_of(c)->mb_body : c->mass;
 }
 
 /* The whole car's CG aimed at by the placement, car space (the body's CG + o, the game's body CG + R o); the Car's CG
    without the multibody model. */
 void mb_whole_cg(const Car *c, float l[3]) {
     int k;
-    for (k = 0; k < 3; k++) l[k] = mb_player(c) ? g_mb.bm[k] + g_mb.o[k] : c->cg[k];
+    for (k = 0; k < 3; k++) l[k] = mb_on(c) ? mb_of(c)->bm[k] + mb_of(c)->o[k] : c->cg[k];
 }
 
 preal mb_whole_cg_z(const Car *c) {
-    return mb_player(c) ? g_mb.bm[2] + g_mb.o[2] : c->pl_cg[2];
+    return mb_on(c) ? mb_of(c)->bm[2] + mb_of(c)->o[2] : c->pl_cg[2];
 }
 
 /* The car's acceleration at the end of a call, for the wakes: the force of its last evaluation over its mass, world:
@@ -2034,8 +2059,8 @@ void car_accel_end(Car *c, preal dt, const float v0[3]) {
     int i;
     if (c->ai_body) {
         for (i = 0; i < 3; i++) c->acc[i] = c->ai_acc_l[i];
-    } else if (mb_player(c)) {
-        const MbBody *b = &g_mb.s.b[g_mb.body];
+    } else if (mb_on(c)) {
+        const MbBody *b = &mb_of(c)->s.b[mb_of(c)->body];
         for (i = 0; i < 3; i++) c->acc[i] = (preal)(b->f[i] * b->im);
     } else {
         for (i = 0; i < 3; i++) c->acc[i] = (c->vel[i] - v0[i]) / dt;
@@ -2046,30 +2071,27 @@ void car_accel_end(Car *c, preal dt, const float v0[3]) {
    relative to the body's CG as the game keeps its geometry (spec 7 point 6, spec_collisions_joueur 4.1); after the call
    the Car gives back what the AI copies and tables read (the setup's CG, the feelers of the port's placement). */
 void mb_call(Car *c, int begin) {
-    MbCar *m = &g_mb;
-    static float keep_pf[FEELER_MAX][3], keep_rmax, keep_d[3];
-    static unsigned keep_on;
-    static int keep_wing;
+    MbCar *m = mb_of(c);
     if (begin) {
-        PMEMCPY(keep_pf, c->pf, sizeof(keep_pf));
-        keep_on = c->pf_on;
-        keep_rmax = c->pf_rmax;
-        keep_wing = c->pf_wing;
-        PMEMCPY(keep_d, c->pf_d, sizeof(keep_d));
+        PMEMCPY(m->keep_pf, c->pf, sizeof(c->pf));
+        m->keep_on = c->pf_on;
+        m->keep_rmax = c->pf_rmax;
+        m->keep_wing = c->pf_wing;
+        PMEMCPY(m->keep_d, c->pf_d, sizeof(c->pf_d));
         PMEMCPY(c->pf, m->pf, sizeof(c->pf));
         c->pf_on = m->pf_on;
         c->pf_rmax = m->pf_rmax;
         c->pf_wing = m->pf_wing;
         PMEMCPY(c->pf_d, m->pf_d, sizeof(c->pf_d));
         mb_body_cg(c);
-        g_mb_call = 1;
+        m->in_call = 1;
     } else {
-        PMEMCPY(c->pf, keep_pf, sizeof(c->pf));
-        c->pf_on = keep_on;
-        c->pf_rmax = keep_rmax;
-        c->pf_wing = keep_wing;
-        PMEMCPY(c->pf_d, keep_d, sizeof(c->pf_d));
-        g_mb_call = 0;
+        PMEMCPY(c->pf, m->keep_pf, sizeof(c->pf));
+        c->pf_on = m->keep_on;
+        c->pf_rmax = m->keep_rmax;
+        c->pf_wing = m->keep_wing;
+        PMEMCPY(c->pf_d, m->keep_d, sizeof(c->pf_d));
+        m->in_call = 0;
     }
     mb_sync_out(c);
 }
@@ -2077,7 +2099,7 @@ void mb_call(Car *c, int begin) {
 /* After the step: the brakes cool with the forward speed of the wheel centre on its carrier, the tyre with the wheel
    body's 3D speed (spec 13.3). */
 void mb_wheel_speeds(const Car *c, int i, preal *vf, preal *v3) {
-    const MbCar *m = &g_mb;
+    const MbCar *m = mb_of(c);
     const MbBody *wb = &m->s.b[m->wheel[i]], *cb = &m->s.b[m->carrier[i]];
     mbreal v[3];
     preal vv[3];
@@ -2092,10 +2114,10 @@ void mb_wheel_speeds(const Car *c, int i, preal *vf, preal *v3) {
    carrier's orientation in the body's frame): the axle (the wheel body's x axis) and the carrier's up axis, car space;
    the spin stays apart (roll). */
 int phys_wheel_axes(float axle[4][3], float up[4][3]) {
-    const MbCar *m = &g_mb;
     const Car *c = &g_car;
+    const MbCar *m = mb_of(c);
     int i;
-    if (!mb_player(&g_car)) return 0;
+    if (!mb_on(&g_car)) return 0;
     pl_take(&g_car);
     for (i = 0; i < 4; i++) {
         preal a[3], o[3];
@@ -2111,7 +2133,7 @@ int phys_wheel_axes(float axle[4][3], float up[4][3]) {
 
 /* The wheels as drawn: the wheel body's centre and its turn about the body's up axis (toe and the rack's angle). */
 void mb_wheels(const Car *c, float steer[4], float offset[4][3]) {
-    const MbCar *m = &g_mb;
+    const MbCar *m = mb_of(c);
     int i, k;
     for (i = 0; i < 4; i++) {
         const MbBody *wb = &m->s.b[m->wheel[i]];

@@ -121,6 +121,14 @@ void aids_read(int direct) {
             if (a != PHYS_AID_SHIFT && a != PHYS_AID_CLUTCH && a != PHYS_AID_LIFT && a != PHYS_AID_BLIP) lv[a] = 0;
         }
     }
+    if (direct == 2) {
+        /* An AI car on the player's model (physics_ai_full.c): its controller asks no gear, so the player's automatic box
+           with the auto clutch, Auto Lift and Auto Blip, whatever the human's keys; its vehicle's own gearbox (its HDV's
+           SemiAutomatic, shift times, lift and blip) does the rest. */
+        lv[PHYS_AID_SHIFT] = 3;
+        lv[PHYS_AID_CLUTCH] = 1;
+        lv[PHYS_AID_LIFT] = lv[PHYS_AID_BLIP] = 1;
+    }
     if (lv[PHYS_AID_STABILITY] || lv[PHYS_AID_BRAKING]) lv[PHYS_AID_ABS] = 2;
     if (lv[PHYS_AID_SHIFT]) lv[PHYS_AID_CLUTCH] = 1;
     if (lv[PHYS_AID_CLUTCH]) {
@@ -623,7 +631,7 @@ preal trans_controls(Car *c, const PhysInput *req, preal driver, preal g, preal 
     /* A test word's request (the port's), filtered the same way. */
     if (!seq && req && req->shift) seq = seq_filters(c, req->shift > 0 ? 1 : -1, mode, 1);
     /* The launch control armed at the step's start drops it (spec_annexes_physique 3.2). */
-    if (g_lc_drop) seq = 0;
+    if (g_lc_drop && !c->ai_full) seq = 0;
     /* Automatic box: not on a pass with a sequential request, nor within Manual Shift Override Time of a manual one. In
        reverse only Auto Reverse runs: the throttle pedal (which brakes there) held over 1 s x pedal goes back to
        neutral. In neutral, Auto Reverse first: the brake pedal over 0.1 under 1 m/s, held over 1 s x pedal, puts
@@ -667,8 +675,8 @@ preal trans_controls(Car *c, const PhysInput *req, preal driver, preal g, preal 
     /* Hold Clutch On Start (spec_aides 9.4): with the auto clutch and the automatic box, the key at 1, the clutch held
        out through a race's start lights and the 0.33 s after a standing start's green (the session says when). */
     if (g_call_auto_clutch && mode && g_hold_key && g_ctx.start_hold) t->c = PR(1.0);
-    /* ArcadeSupport's hold (spec_petits_systemes 1): the clutch held out, whatever the aids. */
-    if (g_ctx.arcade_hold) t->c = PR(1.0);
+    /* ArcadeSupport's hold (spec_petits_systemes 1): the clutch held out, whatever the aids (the human's car only). */
+    if (g_ctx.arcade_hold && !c->ai_full) t->c = PR(1.0);
     /* The shift in progress (spec 4.5). r* = rho / n x the driven speeds summed, the product the locks give the shaft. */
     t->cs = 0;
     shift_in_progress(c, we, h, &g);

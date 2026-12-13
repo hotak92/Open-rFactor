@@ -175,6 +175,42 @@ typedef int (*PhysWheelGround)(float x, float y, float z, float up, int *tri, fl
 int phys_ai_ahead(void *buf, const PhysInput *in, float dt, int passes, const float wake[3], PhysGround ground,
                   PhysWheelGround wheel_ground, PhysAiAhead *out);
 void phys_step_ai_after(const void *buf, const PhysInput *in, float dt, const PhysAiAhead *ahead);
+
+/* ---------- AI cars on the player's model (docs/AI_PLAYER_PHYSICS.md, port choice ~AI Player Physics) ----------
+   With the choice on, an AI car is a car of the player's kind that is not the human's (Car.ai_full): the player's step
+   at 360 Hz on a model of its own (physics_multibody.c mb_of), 9 steps in a tick of 1/40 s, split as an AI body's for
+   the game's general pass (phys_step_ai_move, then phys_ai_pass: both take it). Off (the default), no car is ever made
+   one and nothing below runs. phys_full_wanted: the choice (0 on the Vita whatever its value). */
+int phys_full_wanted(void);
+/* The loaded car, a vehicle's template just loaded (not an AI body), becomes one on the player's model: its model is
+   made and built from its definition and setup (mb_setup), and the AI's constants its controller reads are set with
+   its launch draws (u, nu: as phys_ai_launch). 0 when the PM gives no car the model can run: nothing is kept, and the
+   caller makes the car an AI copy as before (phys_ai_launch). Between steps only (the build's scratch is not
+   reentrant). */
+int phys_full_make(float u, float nu);
+/* The model of a car's saved state (phys_state_save's buffer) is given back: the state goes away (ai_reset, a car
+   planted again). A state without one, or 0: nothing. */
+void phys_full_free(void *car);
+/* The model's id of a car's saved state: above 1 for a car on the player's model (unique among the live ones; a
+   model's slot takes another id at each of its next 2047 uses), else 0. The id the step hook below is given. */
+int phys_full_id(const void *car);
+/* One line for the journal: the cars made, the models made and freed since the start, and the first PM refused; 0
+   (nothing written) while no model was ever made, the choice off. */
+int phys_full_note(char *out, size_t cap);
+/* The hook of an external driver at each step of 1/360 s of every car on the player's model, on the steps' thread, the
+   car loaded (the phys_* readers of the loaded car read it). before: the controls of this step, given a copy of the
+   call's commands to change (steer -1..1 of the AI's lock, throttle and brake 0..1, handbrake; the rest as the call's);
+   after: the step done, a read-only moment (nothing of the car may be written). id: the car's model id
+   (phys_full_id); t: the model's clock in seconds (before: at the step's start; after: at its end). The car is mid-call
+   at both: its CG is its body's. The hook allocates nothing, draws nothing and keeps to the car it is given: the
+   simulation stays the same byte for byte whatever the thread count. 0 clears it; without a hook (the default) nothing
+   is called and nothing changes. */
+typedef struct PhysStepHook {
+    void (*before)(void *ctx, int id, PhysInput *in, double t);
+    void (*after)(void *ctx, int id, double t);
+    void *ctx;
+} PhysStepHook;
+void phys_set_step_hook(const PhysStepHook *hook);
 /* The player's tyres on two threads (port; PORTING "Cost of the simulation"): at each evaluation of the player's
    multibody car the rear tyres (wheels 2 and 3, contact and forces) go to a steps' worker while the steps' thread does
    the front ones. Each wheel writes only its own state and its wheel body; the counters and the rims' spark requests of

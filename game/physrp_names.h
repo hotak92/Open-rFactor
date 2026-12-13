@@ -16,12 +16,14 @@
 #define ai_aero_hit rp_ai_aero_hit
 #define ai_aero_setup rp_ai_aero_setup
 #define ai_bars rp_ai_bars
+#define ai_full_prepare rp_ai_full_prepare
 #define ai_load_curve rp_ai_load_curve
 #define ai_radius_mount rp_ai_radius_mount
 #define ai_radius_static rp_ai_radius_static
 #define ai_se_mean rp_ai_se_mean
 #define ai_skill_of rp_ai_skill_of
 #define ai_torque rp_ai_torque
+#define ai_torque_now rp_ai_torque_now
 #define ai_tyre_rate rp_ai_tyre_rate
 #define ai_upshift_rpm rp_ai_upshift_rpm
 #define ai_wet_ratio rp_ai_wet_ratio
@@ -89,6 +91,11 @@
 #define ffb_tyre_detail rp_ffb_tyre_detail
 #define find_from_hdv rp_find_from_hdv
 #define fuel_pressure rp_fuel_pressure
+#define full_call_end rp_full_call_end
+#define full_keep rp_full_keep
+#define full_move rp_full_move
+#define full_passes rp_full_passes
+#define full_restore rp_full_restore
 #define fx_ai_bottom rp_fx_ai_bottom
 #define fx_ai_sides rp_fx_ai_sides
 #define fx_backfire_player rp_fx_backfire_player
@@ -128,6 +135,7 @@
 #define g_ffb_detail rp_g_ffb_detail
 #define g_ffb_jolt rp_g_ffb_jolt
 #define g_ffbw rp_g_ffbw
+#define g_full_v0 rp_g_full_v0
 #define g_fx_ev rp_g_fx_ev
 #define g_generation rp_g_generation
 #define g_head rp_g_head
@@ -141,7 +149,11 @@
 #define g_line_cg_f rp_g_line_cg_f
 #define g_loaded rp_g_loaded
 #define g_mb rp_g_mb
-#define g_mb_call rp_g_mb_call
+#define g_mb_freed rp_g_mb_freed
+#define g_mb_gen rp_g_mb_gen
+#define g_mb_made rp_g_mb_made
+#define g_mb_models rp_g_mb_models
+#define g_mb_room rp_g_mb_room
 #define g_mb_why rp_g_mb_why
 #define g_mbprof rp_g_mbprof
 #define g_mbsolve_prof rp_g_mbsolve_prof
@@ -199,6 +211,7 @@
 #define g_stall_missed rp_g_stall_missed
 #define g_starter_bound rp_g_starter_bound
 #define g_status rp_g_status
+#define g_step_hook rp_g_step_hook
 #define g_tab rp_g_tab
 #define g_throttle_in rp_g_throttle_in
 #define g_tire_override rp_g_tire_override
@@ -282,6 +295,8 @@
 #define mb_lap rp_mb_lap
 #define mb_link_multipliers rp_mb_link_multipliers
 #define mb_link_rows rp_mb_link_rows
+#define mb_of rp_mb_of
+#define mb_on rp_mb_on
 #define mb_opc rp_mb_opc
 #define mb_opcn rp_mb_opcn
 #define mb_opcp rp_mb_opcp
@@ -436,6 +451,11 @@
 #define phys_fuel rp_phys_fuel
 #define phys_fuel_burn rp_phys_fuel_burn
 #define phys_fuel_capacity rp_phys_fuel_capacity
+#define phys_full_free rp_phys_full_free
+#define phys_full_id rp_phys_full_id
+#define phys_full_make rp_phys_full_make
+#define phys_full_note rp_phys_full_note
+#define phys_full_wanted rp_phys_full_wanted
 #define phys_fx rp_phys_fx
 #define phys_fx_places rp_phys_fx_places
 #define phys_gear rp_phys_gear
@@ -544,6 +564,7 @@
 #define phys_set_rivals rp_phys_set_rivals
 #define phys_set_shared_tables rp_phys_set_shared_tables
 #define phys_set_starter_bound rp_phys_set_starter_bound
+#define phys_set_step_hook rp_phys_set_step_hook
 #define phys_set_track rp_phys_set_track
 #define phys_set_track_mults rp_phys_set_track_mults
 #define phys_set_track_query rp_phys_set_track_query

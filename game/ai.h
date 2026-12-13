@@ -21,6 +21,9 @@ void ai_start(int player_grid, int on_grid);
 /* A session without the local player's car (the kiosk, [AUTOLAUNCH] QuickRace; the game's player flag at 0): set before
    ai_start; no grid slot, garage or search-grid cell for the player, and the field's count is the AI's alone. */
 void ai_set_no_player(int on);
+/* ~AI Player Physics (port.h, docs/AI_PLAYER_PHYSICS.md): set before ai_start, 1 when the session's AI cars (the safety
+   car excepted) run on the player's physics (phys_full_make at their planting); race.c gives 0 in a network session. */
+void ai_set_full_physics(int on);
 /* Autocalibrate AI Mode (spec_petits_systemes 2): race.c's hook for what the learning says (what: 1 started, 2 a lap
    off the tolerance (value: the lap's error), 3 deactivated, 4 successful (value: the error), 5 the reply to "status"
    (value: the tolerance), 6 the reply to "finish"; for the test log, 7 the file written and 8 the car's lap); the chat's

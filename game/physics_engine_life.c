@@ -221,19 +221,20 @@ static void starter_step(Car *c, preal h) {
     if (c->pl_starter_t > 0) {
         c->pl_starter_t -= h;
         if (c->pl_starter_t <= 0 && free_engine) {
-            g_phys_msg[0] = 0;
+            if (!c->ai_full) g_phys_msg[0] = 0;
             if (c->pl_eng_omega < idle0) c->pl_eng_omega = PR_FMIN(idle0, c->pl_eng_omega + PR(9.0) * idle0 * h);
             c->pl_starter_t = c->pl_eng_omega < idle0 ? PR(1.0e-6) : 0;
             c->rpm = c->pl_eng_omega * PR_RAD_RPM;
         }
         return;
     }
-    if (c->pl_eng_omega > idle0 / PR(128.0) || g_starter_bound || !starter_allowed(c)) return;
+    /* The Starter key and the message are the human's: an AI car on the player's model starts as without the key. */
+    if (c->pl_eng_omega > idle0 / PR(128.0) || (g_starter_bound && !c->ai_full) || !starter_allowed(c)) return;
     if ((g_call_shift_mode == 2 || g_call_shift_mode == 3) && c->gear != 0) trans_request(c, 0, 4);
     if (c->gear != 0 && c->t.c < PR(1.0)) {
         preal before = c->pl_starter_t;
         c->pl_starter_t -= h;
-        if (before > -PR(3.0) && c->pl_starter_t <= -PR(3.0)) str_copy(g_phys_msg, sizeof(g_phys_msg), "Select neutral or disengage clutch to start engine");
+        if (before > -PR(3.0) && c->pl_starter_t <= -PR(3.0) && !c->ai_full) str_copy(g_phys_msg, sizeof(g_phys_msg), "Select neutral or disengage clutch to start engine");
     } else {
         starter_launch(c, 0);
     }
@@ -255,7 +256,8 @@ preal throttle_chain(Car *c, preal g, preal h) {
         preal lim = pl_limit_w(c), logic = PR_RPM_W(c->pl_rev_logic);
         if (w > lim - PR(0.5) * logic) g = PR_FMIN(g, logic > PR(1.0e-6) ? PR_FMAX(PR(0.0), (lim + PR(0.5) * logic - w) / logic) : PR(0.0));
     }
-    if (((g_limiter_on && c->speed_limiter) || g_pass_autopit) && c->gear != 0) {
+    /* The pit limiter's button is the human's (an AI car on the player's model keeps its lane speed by its controller). */
+    if (((g_limiter_on && c->speed_limiter && !c->ai_full) || g_pass_autopit) && c->gear != 0) {
         /* The driven tyres' base radius (without RadiusRPM). */
         /* The gear's overall ratio as the player's drivetrain has it (trans_ratios: in float the Car's to the bit). */
         preal rho = PR_FABS(trans_ratio(c, c->gear)), r = 0;
@@ -378,7 +380,7 @@ void tank_apply(Car *c) {
         d[k] = c->pl_tank_at[k] - c->pl_cg_dry[k];
     }
     /* The player's multibody car: during its call the Car's CG is its body's (spec_multicorps 7 point 6). */
-    if (mb_player(c) && g_mb_call) mb_body_cg(c);
+    if (mb_on(c) && mb_of(c)->in_call) mb_body_cg(c);
     c->inertia[0] = c->inertia0[0] + mu * (d[1] * d[1] + d[2] * d[2]);
     c->inertia[1] = c->inertia0[1] + mu * (d[0] * d[0] + d[2] * d[2]);
     c->inertia[2] = c->inertia0[2] + mu * (d[0] * d[0] + d[1] * d[1]);
@@ -434,7 +436,7 @@ void after_pass(Car *c, preal h, preal fuel0) {
     for (i = 0; i < 4; i++) {
         Wheel *wh = &c->w[i];
         preal rel[3], arm[3], v[3], vf, v3;
-        if (mb_player(c)) {
+        if (mb_on(c)) {
             mb_wheel_speeds(c, i, &vf, &v3);
         } else {
             for (k = 0; k < 3; k++) rel[k] = wh->hub[k] - c->pl_cg[k];

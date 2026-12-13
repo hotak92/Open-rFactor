@@ -885,6 +885,10 @@ typedef struct Car {
     Damage dmg;
     int def; /* its vehicle definition (g_defs), selected with the state */
     int mb;  /* the player's car built on the multibody model (spec_multicorps; g_mb) */
+    /* The model of this car (physics_multibody.c mb_of): 0 none, 1 the player's (g_mb), 2 and above one of the AI cars'
+       models (g_mb_models). ai_full: an AI car on the player's model (docs/AI_PLAYER_PHYSICS.md), a car
+       of the player's kind that is not the human's: no aid, no force feedback, no message to the driver. */
+    int mb_id, ai_full;
     int pl_car; /* the player's car driven by the AI (phys_player_to_ai): the player's for the damage's rules */
     /* The player's object: the full model's whole-car CG less the object's own CG, car space, at its last switch to the
        AI (phys_player_to_ai): its frame stands that far from the full model's (the way back, phys_player_from_ai). */
@@ -1193,7 +1197,13 @@ typedef struct MbTri {
 } MbTri;
 
 typedef struct MbCar {
-    int on;                        /* built for the player's car */
+    int on;                        /* built for its car */
+    int id;                        /* its car's mb_id (2 and above: an AI car's model; a slot's 2048 uses apart) */
+    int in_call;                   /* inside a call of its car (mb_call): the Car's CG is the body's */
+    /* the Car's own feelers while the model's are in the Car (mb_call) */
+    float keep_pf[FEELER_MAX][3], keep_rmax, keep_d[3];
+    unsigned keep_on;
+    int keep_wing;
     int built_gen;                 /* phys generation it was built for */
     MbSys s;
     int body, tank, axle;
@@ -1713,7 +1723,7 @@ void mb_sync_out(Car *c);
 void mb_wheel_speeds(const Car *c, int i, preal *vf, preal *v3);
 void mb_wheels(const Car *c, float steer[4], float offset[4][3]);
 void mb_body_cg(Car *c);
-void mb_body_cg_of(float cg[3]);
+void mb_body_cg_of(const Car *c, float cg[3]);
 preal mb_body_mass_of(const Car *c);
 void mb_whole_cg(const Car *c, float l[3]);
 preal mb_whole_cg_z(const Car *c);
@@ -1728,6 +1738,25 @@ void tab_reset(void); /* the A/B of the tyres on two threads (phys_set_tyre_lane
 void wheel40(const Car *c, int i, float hub[3]);
 void mb_step(Car *c, const PhysInput *in, const PhysInput *req, preal h0, preal throttle, preal brake, int direct);
 extern MbCar g_mb;
+/* The models of the AI cars on the player's model (physics_ai_full.c makes and frees them): by mb_id less 2. */
+extern MbCar **g_mb_models;
+extern int g_mb_made, g_mb_freed; /* the journal's line: as many freed as made at a session's end */
+extern int g_mb_room;              /* the slots of g_mb_models */
+extern unsigned short *g_mb_gen;   /* each slot's generation (the id's high bits) */
+MbCar *mb_of(const Car *c);
+int mb_on(const Car *c);
+/* physics_ai_full.c: the AI cars on the player's model (docs/AI_PLAYER_PHYSICS.md). */
+int full_passes(float dt);
+void ai_full_prepare(Car *c, float u, float nu);
+void full_move(Car *c, const PhysInput *in, float dt, float v0[3]);
+void full_call_end(Car *c, float dt, const float v0[3]);
+void ai_torque_now(Car *c, float omega);
+void full_keep(void);
+void full_restore(void);
+extern float g_full_v0[3];
+extern PhysStepHook g_step_hook;
+/* The force feedback's and the pad's detail of a step: the human's car only (an AI car's model would feed them). */
+#define FFB_CAR(c) (FFB_DETAIL && (c)->mb_id == 1)
 void mbr3(const mbreal a[3], float o[3]);
 void mb_repose(Car *c);
 void aqua_eval(const Car *c, int i, float y, float v, Aqua *o);
@@ -1740,7 +1769,7 @@ void wheel_wetness(Car *c);
 void tyre_lanes_begin(void);
 void tyre_lanes_again(void);
 void tyre_lanes_end(void);
-int kin_carrier(int carrier, const int *wheels, const double *dy, int nw, double len_out[4], double axis_out[4][3], double q_out[6]);
+int kin_carrier(const Car *c, int carrier, const int *wheels, const double *dy, int nw, double len_out[4], double axis_out[4][3], double q_out[6]);
 int driven_grip_at_least(const Car *c, float thresh);
 
 /* physics_damage.c: the damage of a car. */
