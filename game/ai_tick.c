@@ -2016,7 +2016,7 @@ void ai_tick(float dt, int release, float pit_vp, double clock_s, const float pl
     tick.dt = dt;
     tick.release = release;
     tick.clock_s = clock_s;
-    ai_plugin_tick(clock_s);
+    ai_plugin_tick(clock_s, dt);
     tick.clock = (float)clock_s;
     tick.player_speed = player_speed;
     tick.sec_due = 0;

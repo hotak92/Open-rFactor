@@ -16,8 +16,8 @@ To see it at work, name it in the profile's player file (docs/AI_PLUGIN.md) and 
     External AI Plugin Log="<a folder: the example writes ai_plugin_example.csv in it>"
 
 The example's lines are then in log.txt (one per car at the end of each session: the snapshots it received), and its
-snapshots in the CSV file. They come where the physics of an AI car is stepped in sub-steps (the player's full model):
-without that, each car is told and has none. The race is the same as without the plugin: the "sim" lines of the two
+snapshots in the CSV file. They come while the AI cars run on the player's full model (~AI Player Physics,
+docs/AI_PLAYER_PHYSICS.md): without that, each car is told and has none. The race is the same as without the plugin: the "sim" lines of the two
 logs are identical (tools/simlog_diff.py).
 """
 import argparse

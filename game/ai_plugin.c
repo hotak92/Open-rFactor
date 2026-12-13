@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The AI's plugin point (port tool, docs/AI_PLUGIN.md): a library the player names in his profile is begun at each
-   session, told its AI cars, and receives what each of them is after each step of its physics while its model is
-   stepped in sub-steps (the physics' sub-step hook calls ai_plugin_substep). It gives nothing back: the AI is the
-   port's own, and without a plugin named, or when one cannot be loaded, is refused or fails, the game runs exactly as
-   without the plugin point. The interface a plugin is written against is ai_plugin_abi.h. */
+   session, told its AI cars, and receives what each of them is after each step of its physics while it runs on the
+   player's full model (~AI Player Physics, docs/AI_PLAYER_PHYSICS.md: the physics' step hook, phys_set_step_hook, set
+   here for the session). It gives nothing back: the AI is the port's own, and without a plugin named, or when one
+   cannot be loaded, is refused or fails, the game runs exactly as without the plugin point. The interface a plugin is
+   written against is ai_plugin_abi.h. */
 #include "ai.h"
 #include "ai_plugin.h"
 #include "ai_plugin_abi.h"
@@ -67,7 +68,25 @@ static void *g_plugin;        /* the plugin's instance, for one session */
 static uint32_t g_caps;       /* what it uses in this session (AiPluginCap) */
 static int g_failed;          /* it failed in this session: nothing more is asked of it */
 static uint32_t g_session_id; /* the sessions begun, with a plugin or without */
-static double g_tick_clock;   /* the session's clock at the AI's tick in course (ai_plugin_tick) */
+static int g_hooked;          /* the physics' step hook is the plugin point's, for this session */
+/* The AI's tick in course (ai_plugin_tick): its number since the start, the session's clock at it and its length. */
+static uint32_t g_ticks;
+static double g_tick_clock;
+static float g_tick_dt;
+
+/* The cars the sub-steps are told for: each AI car of the field on the player's model, by its model's id
+   (phys_full_id), put as the plugin is told the car and taken out when it leaves. A step finds its car without a
+   search: an open table more than twice the field's size, the id's low bits its place. */
+#define STEP_CARS 256 /* a power of two */
+_Static_assert(STEP_CARS >= 2 * GAME_FIELD_MAX, "the table of the stepped cars stays at least half empty");
+typedef struct StepCar {
+    int id;        /* the car's model's id; 0: a free place */
+    int slot;      /* the car's slot (AiPluginCar.slot) */
+    uint32_t tick; /* the AI's tick of the car's call in course (g_ticks) */
+    double t0;     /* the model's clock at the start of that call (its first step) */
+    double t_step; /* the model's clock at the start of the step in course */
+} StepCar;
+static StepCar g_step_cars[STEP_CARS];
 
 /* A line of the plugin point in the log. */
 static void plugin_say(const char *fmt, ...) {
@@ -160,9 +179,50 @@ static int library_load(const char *path) {
     return 1;
 }
 
+/* The stepped car of a model's id; 0 when the id is no car told to the plugin (the player's car under the AI, a car
+   still being planted). */
+static StepCar *step_car(int id) {
+    unsigned i, at = (unsigned)id & (STEP_CARS - 1);
+    for (i = 0; i < STEP_CARS; i++) {
+        StepCar *e = &g_step_cars[(at + i) & (STEP_CARS - 1)];
+        if (e->id == id) return e;
+        if (!e->id) return 0;
+    }
+    return 0;
+}
+
+static void step_car_put(int id, int slot) {
+    unsigned i, at = (unsigned)id & (STEP_CARS - 1);
+    for (i = 0; i < STEP_CARS; i++) {
+        StepCar *e = &g_step_cars[(at + i) & (STEP_CARS - 1)];
+        if (e->id && e->id != id) continue;
+        memset(e, 0, sizeof(*e));
+        e->id = id;
+        e->slot = slot;
+        return;
+    }
+}
+
+/* A car that left (its slot): the table is made again without it, that no place of it is left in the way. */
+static void step_car_drop(int slot) {
+    static StepCar was[STEP_CARS];
+    int i;
+    memcpy(was, g_step_cars, sizeof(was));
+    memset(g_step_cars, 0, sizeof(g_step_cars));
+    for (i = 0; i < STEP_CARS; i++)
+        if (was[i].id && was[i].slot != slot) step_car_put(was[i].id, was[i].slot);
+}
+
+static void step_unhook(void) {
+    if (g_hooked) phys_set_step_hook(0);
+    g_hooked = 0;
+    memset(g_step_cars, 0, sizeof(g_step_cars));
+}
+
 /* The plugin's session ends: its instance is let go, and it failed or not, it is asked nothing more. */
 static void session_close(void) {
     int code;
+    step_unhook();
     if (!g_plugin) return;
     code = g_api.session_end(g_plugin);
     g_plugin = 0;
@@ -174,20 +234,21 @@ static void session_close(void) {
 /* The plugin failed on a car: said once, and nothing more is asked of it in this session. */
 static void failed(int slot, const char *what, int code) {
     g_failed = 1;
+    step_unhook();
     plugin_say("%s: car %d: %s (%d): nothing more is asked of the plugin in this session; the AI stays the port's own",
                path_base(g_lib_path), slot, what, code);
 }
 
 /* The snapshot of the loaded car, as its step left it, in a copy: what the HUD and the AI read of a car (physics.h),
    by its readers that write nothing (never phys_wheels: on the player's full model it takes the model into the car). */
-static void snapshot_of(AiPluginSnapshot *s, const Bot *b, float dt, double clock_s, int substep, int substeps) {
+static void snapshot_of(AiPluginSnapshot *s, int slot, float dt, double clock_s, int substep, int substeps) {
     PhysProbe probe;
     float steer[4];
     int k;
     memset(s, 0, sizeof(*s));
     s->struct_size = (uint32_t)sizeof(*s);
     s->abi_version = AI_PLUGIN_ABI_VERSION;
-    s->slot = b->slot;
+    s->slot = slot;
     s->clock = clock_s;
     s->dt = dt;
     s->physics_hz = 1.0f / dt;
@@ -217,6 +278,44 @@ static void snapshot_of(AiPluginSnapshot *s, const Bot *b, float dt, double cloc
         w->deflection = probe.wheel_defl[k];
         w->surface = probe.surface[k];
     }
+}
+
+/* The physics' step hook (physics.h PhysStepHook), at each step of 1/360 s of a car on the player's model, the car
+   loaded. Before the step it gives the controls as they are (the controls are reserved: a hook that changes nothing
+   changes nothing) and notes the model's clock: at the car's first step in the AI's tick, the start of its call. */
+static void step_before(void *ctx, int id, PhysInput *in, double t) {
+    StepCar *e = step_car(id);
+    (void)ctx;
+    (void)in;
+    if (!e) return;
+    if (e->tick != g_ticks) {
+        e->tick = g_ticks;
+        e->t0 = t;
+    }
+    e->t_step = t;
+}
+
+/* After the step: the snapshot, stamped from the model's clock and the tick, nothing counted. The step's length h is
+   the clock's advance over it; the tick of dt holds n = dt / h steps (the physics' own rule: 9 of 1/360 s in 1/40 s),
+   and the step is the k-th of the call, k + 1 = (t - t0) / h, each to the nearest whole. The step's length handed is
+   the physics' own, dt / n, and the session's clock at its end the tick's plus k + 1 of them. A tick of no length (the
+   AI's tick of a frame of 0 s) gives none. */
+static void step_after(void *ctx, int id, double t) {
+    StepCar *e = step_car(id);
+    AiPluginSnapshot s;
+    double h, step;
+    int n, k, code;
+    (void)ctx;
+    if (!e || e->tick != g_ticks || g_failed || !(g_tick_dt > 0)) return;
+    h = t - e->t_step;
+    if (!(h > 0)) return;
+    n = (int)((double)g_tick_dt / h + 0.5);
+    k = (int)((t - e->t0) / h + 0.5) - 1;
+    if (n < 1 || k < 0) return;
+    step = (double)g_tick_dt / (double)n;
+    snapshot_of(&s, e->slot, (float)step, g_tick_clock + (double)(k + 1) * step, k, n);
+    code = g_api.car_substep(g_plugin, &s);
+    if (code) failed(e->slot, "its state after a step of its physics not taken", code);
 }
 
 void ai_plugin_set_log(void (*fn)(const char *line)) {
@@ -265,6 +364,19 @@ void ai_plugin_start(void) {
     g_plugin = instance.plugin;
     g_caps = instance.capabilities;
     plugin_say("%s: session %u begun: the plugin receives, the AI stays the port's own", path, session.id);
+    if (g_caps & AI_PLUGIN_CAP_SUBSTEP) {
+        /* The sub-steps are those of the cars on the player's model: with ~AI Player Physics off in this session
+           (or in a network session, where it is off) there are none, and the plugin is told the session and its
+           cars only. */
+        if (g_ai_full) {
+            static const PhysStepHook hook = {step_before, step_after, 0};
+            phys_set_step_hook(&hook);
+            g_hooked = 1;
+        } else {
+            plugin_say("%s: session %u: no sub-steps: the AI cars are not on the player's physics (~AI Player Physics "
+                       "off); the plugin is told the session and its cars only", path, session.id);
+        }
+    }
     for (d = 0; d < g_count && !g_failed; d++)
         if (!g_bot[d].booted) ai_plugin_add(&g_bot[d]);
 }
@@ -286,27 +398,25 @@ void ai_plugin_add(const Bot *b) {
     car.upgrade_code = b->up_has ? b->up_code : 0;
     car.upgrade_code_size = b->up_has ? (uint32_t)sizeof(b->up_code) : 0;
     code = g_api.car_add(g_plugin, &car);
-    if (code) failed(b->slot, "not taken as a car of the session", code);
+    if (code) {
+        failed(b->slot, "not taken as a car of the session", code);
+        return;
+    }
+    /* A car on the AI's own model (its PM refused by the player's model, docs/AI_PLAYER_PHYSICS.md) has no id and no
+       sub-steps. */
+    if (g_hooked && phys_full_id(b->car)) step_car_put(phys_full_id(b->car), b->slot);
 }
 
 void ai_plugin_boot(int slot) {
     int code;
     if (!g_plugin || g_failed) return;
+    if (g_hooked) step_car_drop(slot);
     code = g_api.car_remove(g_plugin, slot);
     if (code) failed(slot, "its leaving not taken", code);
 }
 
-void ai_plugin_tick(double clock_s) {
+void ai_plugin_tick(double clock_s, float dt) {
+    g_ticks++;
     g_tick_clock = clock_s;
-}
-
-void ai_plugin_substep(int car, int substep, int substeps, float dt) {
-    AiPluginSnapshot s;
-    int code;
-    if (!g_plugin || g_failed || !(g_caps & AI_PLUGIN_CAP_SUBSTEP)) return;
-    if (car < 0 || car >= g_count) return; /* the safety car's and the player's car's passes are not told */
-    /* The session's clock at the end of the sub-step. */
-    snapshot_of(&s, &g_bot[car], dt, g_tick_clock + (double)(substep + 1) * dt, substep, substeps);
-    code = g_api.car_substep(g_plugin, &s);
-    if (code) failed(g_bot[car].slot, "its state after a step of its physics not taken", code);
+    g_tick_dt = dt;
 }

@@ -31,7 +31,7 @@ starts with a comment that says what it holds.
 | `race.c`, `race_*.c` | the session as the game runs it: its steps, the start, the pits, the flags and the stewards, the cameras, the results, the weather given to the cars, the race's part of the multiplayer, the race's drawing | `race.h`, `race_internal.h` |
 | `physics.c`, `physics_*.c`, `mbody*.c` | the cars' physics: the vehicle's files, the tyres, the drivetrain, the aerodynamics, the collisions, the damage, the AI's own physics, the multibody of the player's car | `physics.h`, `physics_internal.h`, `mbody.h` |
 | `ai.c`, `ai_*.c` | the other drivers: their lines and traffic, their braking walks, their pit stops, the formation lap, the yellow flags, the learning of `Autocalibrate AI Mode` | `ai.h`, `ai_internal.h` |
-| `ai_plugin.c`, `ai_plugin_abi.h` | the AI's plugin point: what the engine hands to a plugin the player names in his profile (its AI cars, and the state of each after each step of its physics while it is stepped in sub-steps); the plugin gives nothing back | `ai_plugin.h`, [AI_PLUGIN.md](AI_PLUGIN.md) |
+| `ai_plugin.c`, `ai_plugin_abi.h` | the AI's plugin point: what the engine hands to a plugin the player names in his profile (its AI cars, and the state of each after each step of its physics while it runs on the player's full model, `~AI Player Physics`); the plugin gives nothing back | `ai_plugin.h`, [AI_PLUGIN.md](AI_PLUGIN.md) |
 | `track.c`, `track_*.c`, `hat.c` | the track: its scene (SCN), its GDB and its AI's waypoints (AIW), its meshes and materials, its ground and the cars' queries of it, its pits, its time of day, its wet surface | `track.h`, `track_internal.h`, `hat.h` |
 | `spin.c`, `spin_*.c` | the cars as drawn: their GEN meshes fitted by the upgrades, their liveries, their wheels, their dents, their wipers, the showroom | `spin.h`, `spin_internal.h` |
 | `cockpit*.c`, `hud.c`, `rearview.c` | the cockpit's instruments, the driving HUD from `rFHUD.mas`, the mirrors | `cockpit.h`, `hud.h` |
@@ -97,10 +97,11 @@ cameras and the effects read the state the steps left.
   the same byte for byte whatever the number of workers (PORTING "Simulation spread over several threads";
   `tools/simscan.py` checks it).
 - **A plugin of the AI.** A library the player names in his profile (`ai_plugin.c`, [AI_PLUGIN.md](AI_PLUGIN.md))
-  is told each AI car of the field and, where the physics steps a car in sub-steps (the player's full model), its
-  state after each of them: the physics' sub-step hook calls `ai_plugin_substep`, on the thread that runs the steps,
-  one car at a time. It receives only, so a step's result is the same with or without it; without a plugin named, or
-  when one cannot be used, nothing of it runs.
+  is told each AI car of the field and, while the AI cars run on the player's full model (`~AI Player Physics`,
+  [AI_PLAYER_PHYSICS.md](AI_PLAYER_PHYSICS.md)), a car's state after each of its steps of 1/360 s: the plugin point
+  sets the physics' step hook (`phys_set_step_hook`) for the session, called on the thread that runs the steps, one car
+  at a time. It receives only, so a step's result is the same with or without it; without a plugin named, or when one
+  cannot be used, nothing of it runs.
 - **The same numbers everywhere.** The simulation's mathematics go through `simmath.h` (PORTING "Mathematical
   functions of the simulation"), its random draws through `gamerand.h` (PORTING "The game's random generator"), and
   the common code is built with `-ffp-contract=off`, so that every machine computes the same race.

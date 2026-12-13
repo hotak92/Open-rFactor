@@ -49,8 +49,8 @@ extern "C" {
    next bit. */
 enum AiPluginCap {
     AI_PLUGIN_CAP_SUBSTEP = 1u << 0, /* ai_plugin_car_substep: a car's state after each step of its physics. It comes
-                                        for the cars on a model stepped in sub-steps (the player's full model): none in
-                                        a session unless the engine runs its AI cars on it */
+                                        for the cars on the player's full model, stepped 1/360 s at a time: none in a
+                                        session without ~AI Player Physics (docs/AI_PLAYER_PHYSICS.md) */
     AI_PLUGIN_CAP_CONTROL = 1u << 1  /* ai_plugin_car_control: the controls before each sub-step. Reserved: no engine
                                         offers it in this version */
 };
@@ -155,8 +155,8 @@ typedef struct AiPluginSnapshot {
     float velocity[3];          /* m/s, world */
     float local_velocity[3];    /* m/s, the car's axes */
     float local_angular_velocity[3]; /* rad/s, the car's axes */
-    /* m/s^2, world: the body's mean acceleration over its last step, as the physics keeps it (what the drafting
-       reads). */
+    /* m/s^2, world: the body's acceleration as the physics keeps it (what the drafting reads): set at the end of the
+       car's whole call, its last AI tick, not at each sub-step (docs/AI_PLUGIN.md, "The sub-steps"). */
     float acceleration[3];
     float rpm;                  /* the engine's speed */
     int32_t gear;               /* the gear engaged: -1 reverse, 0 neutral, 1 the first */
