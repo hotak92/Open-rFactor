@@ -1133,7 +1133,11 @@ static int bot_make(int d, int on_grid, int *slot, int *place, int at) {
         b->up_has = (unsigned char)apps_ai_upgrade_code(d, b->up_code);
         phys_ai_code_begin(b->up_has ? b->up_code : 0);
         b->body = spin_load_body(file);
+        /* ~AI Player Physics: its vehicle's tables, profile and compounds on the player's tyre (a car of the field;
+           the safety car's vehicle, ai_formation.c, stays on the AI's) */
+        if (g_ai_full) phys_ai_plan_player(1);
         b->veh = veh_for(file, b->body);
+        if (g_ai_full) phys_ai_plan_player(0);
         phys_ai_code_end();
     }
     spin_use_body(b->body);
@@ -1247,7 +1251,10 @@ void ai_start(int player_grid, int on_grid) {
        each opponent's vehicle as it is loaded. */
     g_build_lines = 1;
     if (!g_lap_known) bh_build(1);
+    /* ~AI Player Physics: the player's vehicle's AI cars plan on the player's tyre too (bot_make) */
+    if (g_ai_full) phys_ai_plan_player(1);
     load_params();
+    if (g_ai_full) phys_ai_plan_player(0);
     /* Port: Brake Help's profile and the steward's reference times from the player's car in reference mode from the
        start (the game keeps the last vehicle's race profile until the player gets in), the lines left. */
     bh_build(0);

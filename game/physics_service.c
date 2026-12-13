@@ -306,11 +306,12 @@ int phys_compound_rain(int index) {
 
 void phys_compound_ai_grip(int index, float *dry, float *wet, float *cold) {
     float d = 0, h = 0, c = 0;
-    int i;
+    /* ~AI Player Physics: the player's tyre, without AIGripMult (phys_ai_plans_player) */
+    int i, pl = phys_ai_plans_player();
     if (index >= 0 && index < D->compound_count) {
         for (i = 0; i < 4; i++) {
             const Tyre *t = &D->compounds[index].tyre[i];
-            float m = t->ai_grip > 0 ? t->ai_grip : 1.0f;
+            float m = !pl && t->ai_grip > 0 ? t->ai_grip : 1.0f;
             float g = t->opt_temp > -273.0f ? t->grip_tp[0] * (t->opt_temp - t->start_temp) / (t->opt_temp + 273.16f) : 0;
             d += 0.125f * m * (t->grip_lat + t->grip_long);
             h += 0.125f * m * (t->wet_lat + t->wet_long);
@@ -323,10 +324,10 @@ void phys_compound_ai_grip(int index, float *dry, float *wet, float *cold) {
 }
 
 int phys_compound_slick_grip(int index, float g[4][4], int s[4]) {
-    int i, any = 0;
+    int i, any = 0, pl = phys_ai_plans_player();
     for (i = 0; i < 4; i++) {
         const Tyre *t = index >= 0 && index < D->compound_count ? &D->compounds[index].tyre[i] : 0;
-        float m = t && t->ai_grip > 0 ? t->ai_grip : 1.0f;
+        float m = !pl && t && t->ai_grip > 0 ? t->ai_grip : 1.0f;
         g[i][0] = t ? m * t->grip_lat : 0;
         g[i][1] = t ? m * t->grip_long : 0;
         g[i][2] = t ? m * t->wet_lat : 0;

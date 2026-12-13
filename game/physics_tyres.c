@@ -308,6 +308,11 @@ void phys_ai_second(float dt) {
     /* ~Dry Line: the wetness its wheels met over its last lap's length (ai.c), in place of the whole path's */
     if (g_ai_wline >= 0.0f) wet = g_ai_wline;
     int i;
+    /* ~AI Player Physics: a car on the player's model keeps only the wetness its controller plans with (pl_phi, by the
+       AI's rule above); its fuel, wear and grip are the player's (after_pass) */
+    if (c->ai_full) {
+        for (i = 0; i < 4; i++) c->w[i].ai_wet = wet;
+    }
     if (!c->ai_body) return;
     /* The fuel first: the tank loses dt x the engine's speed (rad/s) x FuelConsumption x the Fuel Consumption
        Multiplier x the pedal of the last pass (ai_thr_fuel) x (1 + the boost's step x BoostEffects[1]) x (1 + the

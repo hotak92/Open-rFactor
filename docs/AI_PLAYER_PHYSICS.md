@@ -15,7 +15,7 @@ simulation is the game's to the byte (section "Off: the game's, to the byte").
 | step | 1/80 s (`AIMinPassesPerTick`), on the steps' workers | 9 steps of 1/360 s a tick, on the steps' thread, in the game's order |
 | tyre and grip | the AI tyre, the track's `AIDryGrip` / `AIWetGrip`, the driver's skill | the player's tyre (`tyre_eval`), the human's grip: no AI grip key acts on its body |
 | gearbox | the object's own box, the controller's gear requests | the player's automatic box with the auto clutch, Auto Lift and Auto Blip shifts the forward gears (the controller still asks first from neutral, neutral and reverse); the vehicle's own HDV (`SemiAutomatic`, shift times, lift and blip) does the rest |
-| controller | the stock AI | the stock AI, unchanged: its plans and tables still come from the AI constants (section "What is not in it") |
+| controller | the stock AI | the stock AI, planning on the player's tyre: its tables, its speed profile, its ground and its compounds' grips from the player's tyre (section "The controller plans on the player's tyre") |
 | damage | the AI's | the player's mechanical model (wheels off, bends, wings, parts), spared as an AI car's (`g_ai_spared`); no dents drawn, nothing in the human's Incident stream |
 | wetness | the path's (`w_on`) | the path's, as the AI's (not the human's lateral table) |
 
@@ -86,16 +86,48 @@ int phys_full_id(const void *car);                 /* the id of a car's saved st
 - The hook allocates nothing, draws nothing and touches only the car it is given: the simulation stays the same byte
   for byte whatever the thread count. Without a hook (the default) nothing is called.
 
+## The controller plans on the player's tyre
+
+The car runs the player's tyre, so its controller plans with it, as the stock AI plans with the tyre its object runs:
+every grip the controller plans with is taken from the player's tyre of the car, in the AI tables' own shapes and
+units. Nothing is measured or fitted: each quantity is the player's tyre's own formula (`tyre_eval`), read from the
+same TBC keys.
+
+| What the controller plans with | The AI tyre's (the game's) | On the player's model |
+|---|---|---|
+| the tables' force of a wheel at load F (`ai_phi`, `physics_ai_caps.c`): braking (A), lateral (B, C) and drive (D) by load | F x the AI load cubic on the mean of `LoadSensLat` and `LoadSensLong` x `AIGripMult` x the mean of `DryLatLong` x the once-a-second factor x the strength | F x the wheel's own load cubic of the axis (`tyre_consts`: `LoadSensLat` for B and C, `LoadSensLong` for A and D) x (`DryLatLong` - w (`DryLatLong` - `WetLatLong`)) of the axis x the wheel's grip Phi (temperature, pressure and wear, `tyre_after`) x the strength (`pl_phi`) |
+| the load transfers' estimate in the same tables | one sum for the pitch and the roll | the longitudinal sum for the pitch, the lateral one to start the roll |
+| the wetness w the grips are planned at | the path's, or `~Dry Line`'s line wetness, once a second (`phys_ai_second`) | the same rule, the same instant (kept in `Wheel.ai_wet`) |
+| the ground under each waypoint (`geo_grip`, `ai_perf.c`) | 0.65 x the material's `Dry` + 0.35 | the material's `Dry` - w (`Dry` - `Wet`), the player's `ground_grip` |
+| `~Slicks In The Wet`'s factor of the tables (`phys_ai_slick_tables`) | `AIGripMult` x the grips | the grips, without `AIGripMult` |
+| the compounds' grips of `~AI Weather Tyre Stops` (`phys_compound_ai_grip`, `phys_compound_slick_grip`) | `AIGripMult` x the means of `DryLatLong` and `WetLatLong` | the means, without `AIGripMult` |
+| the brake's ceiling (`phys_ai_brake_max`) | the AI tyre's force ceiling of the last pass | the player's tyre's force ceiling of the last step (`Wheel.fmax`) |
+
+- **The vehicle's tables and speed profile** (built once a session from the vehicle's template, before any car of it is
+  planted) are on the player's tyre too: the AI builds them with `phys_ai_plan_player` on, the tyre new and at its
+  optimum (Phi 1) and dry, as the AI tyre's start from a factor of 1. Each car then builds its own every 5.5 + 2r s, as
+  the game's, from its own tyre's state. Brake Help's profile (the human's aid) and the safety car's vehicle stay the
+  AI tyre's.
+- **What stays the stock design's**: the strength S (the track's `WorstAdjust` / `MidAdjust` / `BestAdjust` by the AI
+  Driver Strength) multiplies the planned grip as it multiplies the AI tables; the vehicle's usage fractions
+  (`AIPerfUsage`: Brake_Power 0.98 on the decelerations, Brake_Grip 0.9725 on A, Corner_Grip 0.97 on B and C, by
+  default) and the game's 0.97 on D are applied on top, unchanged. The body is at the player's grip whatever the strength: below 1 the
+  controller plans under what its car can do.
+- **Not the AI's keys**: `AIGripMult` and the track's `AIDryGrip` / `AIWetGrip` act on nothing of such a car, body or
+  plan.
+- **The speed factor** `SpeedEffects[0]` (S0 / (S0 + V)) and the decelerations of the brakes and the engine
+  (`phys_ai_brake_power`, no tyre) were already the same keys for both and are unchanged.
+
 ## What is not in it
 
-- **The controller's belief.** The stock AI plans with the AI object's tables (`AIGripMult`, the AI tyre, skill),
-  while its car now runs the player's tyre. Its margins (Brake_Power 0.98, Brake_Grip 0.9725, Corner_Grip 0.97) may
-  or may not cover the difference: to be measured per vehicle. The grip keys could later calibrate the controller.
 - **The controller's other reads** answer as for a full-model car: wear and the player's slow quantities are the
   player's; what the controller reads of an object's last pass is given from the full model: the brake's ceiling
   (`phys_ai_brake_max`) from the player tyre's force ceiling, the engine's torque parts (`phys_ai_hold`) from the
-  object's table at the engine's speed. The AI's own warm-up (`ai_theta`), the brake glow (`phys_ai_discs`) and the
-  mechanical damage level the controller reads to pit (`phys_ai_mech`) are not mapped from the full model yet.
+  object's table at the engine's speed. The AI's own warm-up (`ai_theta`, which `~AI Weather Tyre Stops` weighs a
+  compound's grip with), the brake glow (`phys_ai_discs`) and the mechanical damage level the controller reads to pit
+  (`phys_ai_mech`) are not mapped from the full model yet.
+- **New tyres between two builds**: the player's Phi is not reset at a tyre change (it follows from the next step), so
+  the tables a stop builds at once carry the old tyres' Phi until the next build (5.5 + 2r s).
 - **The replays and the re-simulation**: the model is not in the replay (as for the human's car); the re-simulation's
   copy (`physrp_names.h`) has the new names.
 - **Per class**: all the AI cars or none, in this version.

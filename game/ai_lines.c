@@ -526,9 +526,11 @@ static void curv_free(void) {
         g_kap[s] = g_kv[s] = g_glat[s] = g_gn[s] = g_glong[s] = 0;
     }
     free(g_grip);
+    free(g_grip_pl[0]);
+    free(g_grip_pl[1]);
     free(g_ctri);
     free(g_rad);
-    g_grip = g_rad = 0;
+    g_grip = g_rad = g_grip_pl[0] = g_grip_pl[1] = 0;
     g_ctri = 0;
     g_curv_n = 0;
 }
@@ -576,7 +578,7 @@ static void curv_point(int i, int lines, int blend, int mv, int ml, float mlat) 
     g_glat[0][i] = 0;
     g_gn[0][i] = -9.81f;
     g_glong[0][i] = 0;
-    g_grip[i] = 1.0f;
+    g_grip[i] = g_grip_pl[0][i] = g_grip_pl[1][i] = 1.0f;
     if (g_geo_stamp && i < g_geo_n) g_geo_stamp[i] = ++g_geo_clock;
     ip = p.prev;
     in = p.next;
@@ -672,6 +674,8 @@ static void curv_point(int i, int lines, int blend, int mv, int ml, float mlat) 
         F[1] = L[2] * n[0] - L[0] * n[2];
         F[2] = L[0] * n[1] - L[1] * n[0];
         g_grip[i] = ter ? 0.65f * ter->dry + 0.35f : 1.0f;
+        g_grip_pl[0][i] = ter ? ter->dry : 1.0f;
+        g_grip_pl[1][i] = ter ? ter->wet : 1.0f;
         d0[0] = P0[0] - P1[0];
         d0[1] = P0[1] - P1[1];
         d0[2] = P0[2] - P1[2];
@@ -742,6 +746,8 @@ static void curv_room(int n) {
         }
     }
     g_grip = xmalloc(sizeof(float) * (size_t)n);
+    g_grip_pl[0] = xmalloc(sizeof(float) * (size_t)n);
+    g_grip_pl[1] = xmalloc(sizeof(float) * (size_t)n);
     g_rad = xmalloc(sizeof(float) * (size_t)n);
     g_ctri = xmalloc(sizeof(int) * (size_t)n);
     memset(g_ctri, 0, sizeof(int) * (size_t)n);
@@ -750,7 +756,7 @@ static void curv_room(int n) {
     g_lap_known = 0;
     for (i = 0; i < n; i++) {
         TrackPoint p;
-        g_grip[i] = 1.0f;
+        g_grip[i] = g_grip_pl[0][i] = g_grip_pl[1][i] = 1.0f;
         g_rad[i] = wp_line(i, &p) ? line_radius(i, &p) : 999999.0f;
     }
     for (i = 0; i < n; i++) curv_point(i, 3, 1, -1, 0, 0);

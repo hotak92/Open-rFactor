@@ -45,6 +45,9 @@ typedef struct PerfT {
     int sw_on;
     float sw_w, sw_g[4][4];
     int sw_s[4];
+    /* ~AI Player Physics: built on the player's tyre (phys_ai_plans_player), its ground the player's (geo_grip) at the
+       wetness sw_w; 0 otherwise */
+    int pl;
 } PerfT;
 
 /* Port cache of plan_speed: the corner speed corner_v gave for a waypoint, with what it was computed from (the
@@ -847,7 +850,7 @@ extern float g_pl_ep;
 extern float g_pl_vprev[3];
 extern float g_pl_gacc[3];
 extern float g_pl_tok;
-extern float *g_kap[3], *g_kv[3], *g_glat[3], *g_gn[3], *g_glong[3], *g_grip;
+extern float *g_kap[3], *g_kv[3], *g_glat[3], *g_gn[3], *g_glong[3], *g_grip, *g_grip_pl[2];
 extern int *g_ctri;
 extern unsigned g_curv_serial;
 extern int g_curv_n;

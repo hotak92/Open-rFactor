@@ -380,6 +380,8 @@
 #define phys_ai_neutral rp_phys_ai_neutral
 #define phys_ai_oval rp_phys_ai_oval
 #define phys_ai_pass rp_phys_ai_pass
+#define phys_ai_plan_player rp_phys_ai_plan_player
+#define phys_ai_plans_player rp_phys_ai_plans_player
 #define phys_ai_rates rp_phys_ai_rates
 #define phys_ai_repair rp_phys_ai_repair
 #define phys_ai_resume_moving rp_phys_ai_resume_moving

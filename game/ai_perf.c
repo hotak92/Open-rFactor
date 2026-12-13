@@ -96,8 +96,9 @@ float g_pl_tok;        /* last clock the player was over 0.8 of their expected s
    along the line, > 0 on a climb); the AI grip of the ground under the point (0.65 Dry + 0.35 of its material), one
    field for the three lines; the ground triangle the point's probes found last (the hint of its next probe). Kept while
    the AIW is loaded, like the game's waypoint fields: the line adjustment and the builds of the speed profiles rewrite
-   them, the wet line does not. */
-float *g_kap[3], *g_kv[3], *g_glat[3], *g_gn[3], *g_glong[3], *g_grip;
+   them, the wet line does not. g_grip_pl: the player's tyre's ground under the point (ground_grip), its material's
+   DRY and WET (1 and 1 without one), for the tables built on the player's tyre (PerfT.pl). */
+float *g_kap[3], *g_kv[3], *g_glat[3], *g_gn[3], *g_glong[3], *g_grip, *g_grip_pl[2];
 int *g_ctri;
 unsigned g_curv_serial;
 int g_curv_n;
@@ -139,7 +140,13 @@ static float geo_gn(int i, int s) { return i >= 0 && i < g_curv_n ? g_gn[s][i] :
 static float geo_kv(int i, int s) { return i >= 0 && i < g_curv_n ? g_kv[s][i] : 0; }
 static float geo_glat(int i, int s) { return i >= 0 && i < g_curv_n ? g_glat[s][i] : 0; }
 static float geo_glong(int i) { return i >= 0 && i < g_curv_n ? g_glong[0][i] : 0; }
-static float geo_grip(int i) { return i >= 0 && i < g_curv_n ? g_grip[i] : 1.0f; }
+/* The ground's grip at waypoint i for tables pt: the AI tyre's, or on the player's tyre its DRY - w (DRY - WET), w the
+   wetness its tables were built with. */
+static float geo_grip(const PerfT *pt, int i) {
+    if (i < 0 || i >= g_curv_n) return 1.0f;
+    if (!pt->pl) return g_grip[i];
+    return g_grip_pl[0][i] - pt->sw_w * (g_grip_pl[0][i] - g_grip_pl[1][i]);
+}
 
 /* The downforce the corner speed, the braking and the drive read: the tables' (the preparation's), or during a car's
    braking walk its C_L' of the last pass, which a wake lowers (+0x37FC; spec_ai_physics 16). */
@@ -167,7 +174,7 @@ static float load_at(float v, int i, int s) {
    of the line in the game, spec_ai_physics 15.1): a right-hand corner, which loads the left wheels, is a demand of the
    game's sign >= 0 and reads C. */
 static float e_vc_margin(const WalkEnv *E, float v, float kap, int i, int s) {
-    float f = geo_grip(i) * E->pt->se / (v + E->pt->se) * perf_slick(E->pt, v), y = E->pt->m * (v * v * kap - geo_glat(i, s));
+    float f = geo_grip(E->pt, i) * E->pt->se / (v + E->pt->se) * perf_slick(E->pt, v), y = E->pt->m * (v * v * kap - geo_glat(i, s));
     return tab_read(y > 0 ? E->pt->latb : E->pt->lat, E->pt->sl, e_load_at(E, v, i, s)) * f - fabsf(y);
 }
 
@@ -259,7 +266,7 @@ float e_cv_cached(WalkEnv *E, CvEntry *cache, float kap, int i, int s) {
    corner, or the brakes, whichever is less, plus drag and the climb (gravity along the line). */
 float e_decel_at(const WalkEnv *E, float v, float kap, int i) {
     const PerfT *pt = E->pt;
-    float L = e_load_at(E, v, i, 0), s = geo_grip(i) * pt->se / (v + pt->se) * perf_slick(pt, v), c = tab_read(pt->lat, pt->sl, L) * s;
+    float L = e_load_at(E, v, i, 0), s = geo_grip(pt, i) * pt->se / (v + pt->se) * perf_slick(pt, v), c = tab_read(pt->lat, pt->sl, L) * s;
     float y = fabsf(pt->m * (v * v * kap - geo_glat(i, 0))), adh = 0, d;
     if (y < c && c > 0) adh = tab_read(pt->a, pt->sl, L) * s * sqrtf(1.0f - (y / c) * (y / c)) / pt->m;
     d = e_dec_read(E, v);
@@ -284,7 +291,7 @@ static void env_now(WalkEnv *e) {
 /* Acceleration available at v: drive grip left after the corner or the engine in the AI's gear (cut when the corner
    takes grip), less rolling, drag, 0.03 of the side force and the climb. */
 float accel_at(float v, float kap, int i) {
-    float L = load_at(v, i, 0), s = geo_grip(i) * PT->se / (v + PT->se) * perf_slick(PT, v), c = tab_read(PT->lat, PT->sl, L) * s;
+    float L = load_at(v, i, 0), s = geo_grip(PT, i) * PT->se / (v + PT->se) * perf_slick(PT, v), c = tab_read(PT->lat, PT->sl, L) * s;
     float y = fabsf(PT->m * (v * v * kap - geo_glat(i, 0))), k = 0, adh, mot;
     if (y < c && c > 0) k = sqrtf(c * c - y * y) / c;
     adh = tab_read(PT->d, PT->sl, L) * k * s / PT->m;
@@ -349,6 +356,8 @@ void perf_build_mode(PerfT *t, int reference) {
     phys_ai_roll_parts(&t->rc, &t->fr, &t->rbar);
     t->drive = phys_ai_drive();
     t->sw_on = phys_ai_slick_tables(&t->sw_w, t->sw_g, t->sw_s);
+    /* ~AI Player Physics: on the player's tyre (Brake Help's profile, the human's, stays on the AI's) */
+    t->pl = !reference && phys_ai_plans_player();
     for (k = 0; k < 15; k++) {
         float A, B, C, D;
         phys_ai_caps_bc((float)k * lmax / 14.0f, &A, &B, &C, &D);

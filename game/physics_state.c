@@ -316,11 +316,13 @@ void phys_ai_grip(float *lat, float *lon) {
 
 int phys_ai_slick_tables(float *w, float g[4][4], int s[4]) {
     const Car *c = &g_car;
-    int i, any = 0;
+    /* ~AI Player Physics: the player's tyre (no AIGripMult), at the wetness its tables were built with (pl_phi: the
+       car's last update; a template's 0) */
+    int i, any = 0, pl = phys_ai_plans_player();
     *w = 0;
     for (i = 0; i < 4; i++) {
         const Tyre *t = &c->tyre[i];
-        float m = t->ai_grip > 0 ? t->ai_grip : 1.0f;
+        float m = !pl && t->ai_grip > 0 ? t->ai_grip : 1.0f;
         g[i][0] = m * t->grip_lat;
         g[i][1] = m * t->grip_long;
         g[i][2] = m * t->wet_lat;
@@ -328,9 +330,9 @@ int phys_ai_slick_tables(float *w, float g[4][4], int s[4]) {
         s[i] = t->slick;
         any |= t->slick;
         /* The tables carry ai_gf (ai_phi), set with the wetness of the wheels' last update: the same on the four */
-        if (c->w[i].ai_wet > *w) *w = c->w[i].ai_wet;
+        if ((!pl || c->ai_full) && c->w[i].ai_wet > *w) *w = c->w[i].ai_wet;
     }
-    return g_slick && c->ai_body && any && *w > 0;
+    return g_slick && (c->ai_body || pl) && any && *w > 0;
 }
 
 float phys_slick_table_ratio(float w, const float g[4][4], const int s[4], float v) {

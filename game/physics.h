@@ -578,6 +578,12 @@ void phys_ai_oval(int oval);
 void phys_ai_caps(float load, float *brake_f, float *lat_f, float *drive_f);
 /* The same with both lateral tables: B (the left wheels unloaded, read for a demand below 0) and C (phys_ai_caps'). */
 void phys_ai_caps_bc(float load, float *brake_f, float *lat_b, float *lat_c, float *drive_f);
+/* ~AI Player Physics: the tables above, the slick tables and the compounds' grips taken from the player's tyre
+   (docs/AI_PLAYER_PHYSICS.md, "The controller plans on the player's tyre"). phys_ai_plan_player: on while the AI loads
+   a vehicle of such a session (its template is no car on the player's model); phys_ai_plans_player: that, or the
+   loaded car is on the player's model. Off (never set, no such car), the AI tyre's as before. */
+void phys_ai_plan_player(int on);
+int phys_ai_plans_player(void);
 /* The harness' reading (sim.c): wheels on the car, and those touching nothing (no surface, or 0.25 m clear of it). Not
    CrashRecovery's count (phys_wheel_surface). */
 void phys_wheel_contact(int *attached, int *loose);
