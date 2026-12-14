@@ -12,4 +12,4 @@
 #define PROJECT_URL "https://github.com/retromodding90/Open-rFactor"
 #define PROJECT_LICENCE "MPL-2.0, with the rule on the name of its NOTICE"
 /* Empty: the original. */
-#define PROJECT_MODIFIED ""
+#define PROJECT_MODIFIED "ORAC integration branch, modified by Martino Cesaratto"
