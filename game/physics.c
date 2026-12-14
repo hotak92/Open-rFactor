@@ -1477,6 +1477,7 @@ void integrate(const PhysInput *in, preal dt, int passes, int direct_steer) {
         preal h, fuel0;
         PhysInput pin;
         const PhysInput *pi = in;
+        int takes; /* what the step's external driver takes over for the car (PHYS_TAKE_*), 0 without one */
         /* What the collision pass and the other cars wrote since the last step. */
         pl_take(c);
         h = dt / (preal)passes;
@@ -1500,6 +1501,9 @@ void integrate(const PhysInput *in, preal dt, int passes, int direct_steer) {
                the steering, a share of the AI's lock (SteerLockRange's top, the AI object's), taken at once. */
             if (g_step_hook.before) {
                 pin = *in;
+                /* The call's gear request (select_gear) is the first step's: a later step consumes none, and the copy says
+                   so (PHYS_NO_GEAR: the stock controller asked no gear of this step). */
+                if (i) pin.select_gear = PHYS_NO_GEAR;
                 g_step_hook.before(g_step_hook.ctx, c->mb_id, &pin, c->clock);
                 pi = &pin;
                 throttle = pin.throttle;
@@ -1509,11 +1513,21 @@ void integrate(const PhysInput *in, preal dt, int passes, int direct_steer) {
             c->pl_steer = (preal)(pi->steer < -1.0f ? -1.0f : pi->steer > 1.0f ? 1.0f : pi->steer) * (preal)c->steer_lock;
             c->steer_u1 = c->pl_steer_lock > 0 ? c->pl_steer / c->pl_steer_lock : 0;
         }
+        /* What the driver takes over for the car at this step (the step hook's latch, its last answer, read after the
+           hook of the step). */
+        takes = direct_steer == 2 && g_step_hook.aids ? g_step_hook.aids(g_step_hook.ctx, c->mb_id) : 0;
         g_pass_cmd = direct_steer ? 0 : pi;
-        /* An AI car on the player's model whose driver takes its commands (the step hook's latch): the merged copy is
-           read as the player's commands of the step (the clutch pedal and the direct gear among them). */
-        if (direct_steer == 2 && g_step_hook.aids && (g_step_hook.aids(g_step_hook.ctx, c->mb_id) & PHYS_TAKE_CMD))
-            g_pass_cmd = pi;
+        /* An AI car on the player's model whose driver takes its commands: the merged copy is read as the player's
+           commands of the step (the clutch pedal and the direct gear among them). */
+        if (takes & PHYS_TAKE_CMD) g_pass_cmd = pi;
+        /* The call's request goes with its first step. A driver that takes the car's gears owns them, a gear of its own
+           that it asks again included: the stock controller's gear request is then left out of the request, that it never
+           overrides the driver's (the direct gear stays in the merged copy). */
+        if (i == 0 && (takes & PHYS_TAKE_GEAR) && pi->select_gear != PHYS_NO_GEAR) {
+            if (pi != &pin) pin = *pi;
+            pin.select_gear = PHYS_NO_GEAR;
+            pi = &pin;
+        }
         player_step(c, pi, i == 0 ? pi : 0, h, throttle, brake, direct_steer);
         g_pass_cmd = 0;
         if (!direct_steer && g_head.on) head_step(c, h);

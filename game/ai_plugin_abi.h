@@ -41,8 +41,10 @@ extern "C" {
 #define AI_PLUGIN_MAX_WHEELS 4u
 #define AI_PLUGIN_MAX_GEARS 9u     /* the gear ratios AiPluginVehicle carries (its first nine forward gears) */
 #define AI_PLUGIN_CURVE_POINTS 64u /* the engine's torque points a car's curve holds at most (PhysSheet's) */
-#define AI_PLUGIN_GEAR_NONE (-99)  /* no gear asked of a step (AiPluginSnapshot.applied_gear_request; the engine's
-                                      PHYS_NO_GEAR): the stock controller's "keep", not a gear to engage */
+#define AI_PLUGIN_GEAR_NONE (-99)  /* no gear asked (the engine's PHYS_NO_GEAR): in AiPluginControl.gear, the stock
+                                      controller's "keep" for the step; in AiPluginSnapshot.applied_gear_request, no
+                                      gear was asked of the step. Never a gear to engage: a plugin that sets
+                                      AI_PLUGIN_CTRL_GEAR and leaves it asks none */
 
 /* How a plugin declares each of its exports. */
 #if defined(_WIN32)
@@ -64,7 +66,7 @@ enum AiPluginCap {
                                         it gives; the engine takes them and holds the rest. A car the plugin shifts
                                         has the automatic aids step aside (docs/AI_PLUGIN.md, "The controls") */
     AI_PLUGIN_CAP_DATA = 1u << 2     /* the track at the session's beginning (AiPluginSession.track) and each car's
-                                        merged data at its adding (AiPluginCar.vehicle): the engine's own parsed
+                                        merged data at its adding (AiPluginCar.vehicle_data): the engine's own parsed
                                         waypoints and the values it applies to the car, for the call only */
 };
 
@@ -200,8 +202,11 @@ typedef struct AiPluginSnapshot {
     float applied_brake;        /* 0..1 */
     float applied_clutch;       /* 0..1: the Clutch In pedal */
     float applied_handbrake;    /* 0..1 */
-    /* The gear this step was asked to engage: the plugin's direct gear, else the call's own request,
-       AI_PLUGIN_GEAR_NONE when none was asked. The gear engaged at the step's end is gear above. */
+    /* The gear this step was asked to engage: the plugin's direct gear where it gave one this step; else the stock
+       controller's request, which the physics takes at the first step of a call only (AI_PLUGIN_GEAR_NONE on a call's
+       other steps) and never while the plugin holds the gears (AI_PLUGIN_CTRL_GEAR set, its latch kept: the stock's
+       request is left out, a gear of the plugin's that it asks again included); AI_PLUGIN_GEAR_NONE when none was
+       asked. The gear engaged at the step's end is gear above. */
     int32_t applied_gear_request;
 } AiPluginSnapshot;
 
@@ -218,9 +223,10 @@ typedef struct AiPluginSnapshot {
    player's own commands, as his controller gives them. The engine fills it with the stock controller's commands of
    the step (so the plugin sees what it overrides); the plugin sets `set` to the fields it gives and writes them, and
    answers 0. The fields in `set` are taken, the rest are held (the stock controller's commands run). Setting GEAR
-   takes the car's gears: the automatic box, Auto Lift and Auto Blip step aside for it, the auto clutch stays (the
-   driver does its own rev-match through the throttle); setting CLUTCH too takes the clutch: the auto clutch steps
-   aside as well (docs/AI_PLUGIN.md, "The controls"). The plugin writes it whole (struct_size is
+   takes the car's gears, and they are then the plugin's alone: the automatic box, Auto Lift and Auto Blip step aside
+   for it, the auto clutch stays (the driver does its own rev-match through the throttle), and the stock controller's
+   own gear request is not applied while the plugin holds the gears; setting CLUTCH too takes the clutch: the auto
+   clutch steps aside as well (docs/AI_PLUGIN.md, "The controls"). The plugin writes it whole (struct_size is
    sizeof(AiPluginControl)). */
 typedef struct AiPluginControl {
     uint32_t struct_size;       /* sizeof(AiPluginControl) */
@@ -231,7 +237,11 @@ typedef struct AiPluginControl {
     float throttle;             /* 0..1 */
     float brake;                /* 0..1 */
     float clutch;               /* 0..1: the Clutch In pedal (1 pressed) */
-    int32_t gear;               /* -1 reverse, 0 neutral, 1 the first; beyond the car's last forward gear, neutral */
+    /* As filled: the stock controller's gear request for this step, a gear (-1 reverse, 0 neutral, 1 the first) at the
+       first step of a call that carries one, AI_PLUGIN_GEAR_NONE at every other step. As given with AI_PLUGIN_CTRL_GEAR
+       set: the plugin's direct gear, -1 reverse, 0 neutral, 1 the first, beyond the car's last forward gear neutral;
+       AI_PLUGIN_GEAR_NONE asks no gear of the step (the gear is held, the automatic box staying stepped aside). */
+    int32_t gear;
     uint32_t reserved;
     float handbrake;            /* 0..1 */
 } AiPluginControl;
@@ -285,10 +295,10 @@ typedef struct AiPluginTrack {
 #define AI_PLUGIN_VEH_TYRE 1u << 4     /* the tyre's grip by load and slip, rolling resistance */
 #define AI_PLUGIN_VEH_BRAKE 1u << 5    /* the brakes' torque and pressure */
 
-/* A car's merged data as the engine applies it, handed at its adding (AiPluginCar.vehicle): every value the engine's
-   exact current one, the car's upgrades merged into its definition and its setup's settings applied over it (never
-   the base car's numbers). Engine-owned, for the call only: a plugin copies what it keeps. The steering lock is the
-   one the engine applies to the car (the AI's, SteerLockRange's top), by which the plugin's steer channel is
+/* A car's merged data as the engine applies it, handed at its adding (AiPluginCar.vehicle_data): every value the
+   engine's exact current one, the car's upgrades merged into its definition and its setup's settings applied over it
+   (never the base car's numbers). Engine-owned, for the call only: a plugin copies what it keeps. The steering lock is
+   the one the engine applies to the car (the AI's, SteerLockRange's top), by which the plugin's steer channel is
    normalized; the gear ratios and final drive are the settings' picks from the merged lists; the rev limit the
    setting's. The torque curve is the built car's points (rpm, N m), full and closed throttle; the engine's general
    multipliers are applied at its evaluation, not baked into these points. */
@@ -323,7 +333,8 @@ typedef struct AiPluginVehicle {
     float aero_drag_base;
     float aero_vec[18];
     /* TYRE: the left front tyre's merged numbers (the front compound's). */
-    float load_sens[3];         /* LoadSens: slope, final multiplier, final load (N) */
+    float load_sens[3];         /* the TBC's LoadSens: slope, final multiplier, final load (N); a wheel block's
+                                   LoadSensLat or LoadSensLong replaces it for its axis (load_sens_lat, _long below) */
     float dry_lat_long[2];      /* DryLatLong: the lateral and longitudinal grip */
     float slip_peak_lat, slip_peak_long; /* the slip curves' peaks (normalized force) */
     float slip_at_peak;         /* rad: the slip at the lateral peak */
@@ -333,6 +344,10 @@ typedef struct AiPluginVehicle {
     float brake_torque[4];      /* N m */
     uint32_t brake_torque_ai_present; /* 1 when a corner has BrakeTorqueAI (the AI path's override) */
     float brake_press_max;      /* the applied BrakePressure setting */
+    /* TYRE, the load sensitivities the player's tyre applies (each wheel the cubic of its axis, the left front's here):
+       LoadSensLat, else LoadSens; LoadSensLong, else LoadSens. load_sens above is the TBC's LoadSens itself. */
+    float load_sens_lat[3];
+    float load_sens_long[3];
 } AiPluginVehicle;
 
 /* The plugin's exports. Six are required: the engine refuses a library that lacks one of them. The two marked "with" a

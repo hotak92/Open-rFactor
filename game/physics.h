@@ -210,8 +210,10 @@ int phys_full_note(char *out, size_t cap);
 /* What the external driver takes over for a car (PhysStepHook.aids): the aids of an AI car on the player's model step
    aside for it. CMD: the car's commands are the driver's (the step reads its copy as the player's commands, the clutch
    pedal and the direct gear among them). GEAR: it asks the gears (the automatic box, Auto Lift and Auto Blip step
-   aside; the auto clutch stays, the driver doing its own rev-match through the throttle). CLUTCH: it works the clutch
-   too (the auto clutch steps aside as well). 0: the car keeps the aids of an AI car on the player's model. */
+   aside; the auto clutch stays, the driver doing its own rev-match through the throttle), and they are its alone: the
+   stock controller's gear request of the call is not given while it holds them, a gear of its own that it asks again
+   included. CLUTCH: it works the clutch too (the auto clutch steps aside as well). 0: the car keeps the aids of an AI
+   car on the player's model. */
 #define PHYS_TAKE_CMD 1
 #define PHYS_TAKE_GEAR 2
 #define PHYS_TAKE_CLUTCH 4
@@ -220,7 +222,8 @@ typedef struct PhysStepHook {
     void (*after)(void *ctx, int id, double t);
     void *ctx;
     /* What the driver takes over for a car (PHYS_TAKE_*), asked at its call's start (the aid levels) and at each step
-       (the command path): the latch of its last answer. 0 when the car is not the driver's. NULL: no driver takes any
+       (the command path: the commands, and the gearbox's aids, so that a latch that changes or goes within a call is
+       the step's at once): the latch of its last answer. 0 when the car is not the driver's. NULL: no driver takes any
        (the default hook, the steps received only). */
     int (*aids)(void *ctx, int id);
 } PhysStepHook;
@@ -744,7 +747,9 @@ typedef struct PhysVehData {
     unsigned clutch_present;
     float upshift_delay_s, downshift_delay_s;
     float aero_drag_base, aero_vec[18]; /* the body's six direction vectors, Left Right Up Down Aft Fore */
-    float load_sens[3], dry_lat_long[2];
+    float load_sens[3], dry_lat_long[2]; /* the TBC's LoadSens; the player's load cubics of each axis (LoadSensLat,
+                                            else LoadSens; LoadSensLong, else LoadSens) in load_sens_lat and _long */
+    float load_sens_lat[3], load_sens_long[3];
     float slip_peak_lat, slip_peak_long, slip_at_peak;
     float rolling_resistance;
     float brake_torque[4];      /* full pedal at the optimum, LF RF LR RR */

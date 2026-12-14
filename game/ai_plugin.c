@@ -206,26 +206,29 @@ static StepCar *step_car(int id) {
     return 0;
 }
 
-static void step_car_put(int id, int slot) {
-    unsigned i, at = (unsigned)id & (STEP_CARS - 1);
+/* A stepped car put in the table, whole: at its place the record given, a new one (told: its id and its slot, the rest 0)
+   or one kept, that a car told again starts again and no other loses what it holds. */
+static void step_car_put(const StepCar *car) {
+    unsigned i, at = (unsigned)car->id & (STEP_CARS - 1);
     for (i = 0; i < STEP_CARS; i++) {
         StepCar *e = &g_step_cars[(at + i) & (STEP_CARS - 1)];
-        if (e->id && e->id != id) continue;
-        memset(e, 0, sizeof(*e));
-        e->id = id;
-        e->slot = slot;
+        if (e->id && e->id != car->id) continue;
+        *e = *car;
         return;
     }
 }
 
-/* A car that left (its slot): the table is made again without it, that no place of it is left in the way. */
+/* A car that left (its slot): the table is made again without it, that no place of it is left in the way. Every other
+   car's record goes back whole (a copy was taken first): its clock origin and its step's bookkeeping, and the latch of
+   what its driver takes over, which the aid levels and the command path read: a Boot must not hand a driven car's
+   gears and aids back to the automatic ones, nor number its steps again. */
 static void step_car_drop(int slot) {
     static StepCar was[STEP_CARS];
     int i;
     memcpy(was, g_step_cars, sizeof(was));
     memset(g_step_cars, 0, sizeof(g_step_cars));
     for (i = 0; i < STEP_CARS; i++)
-        if (was[i].id && was[i].slot != slot) step_car_put(was[i].id, was[i].slot);
+        if (was[i].id && was[i].slot != slot) step_car_put(&was[i]);
 }
 
 static void step_unhook(void) {
@@ -376,7 +379,10 @@ static void step_before(void *ctx, int id, PhysInput *in, double t) {
         if (ctl.set & AI_PLUGIN_CTRL_BRAKE) in->brake = ctl.brake;
         if (ctl.set & AI_PLUGIN_CTRL_CLUTCH) in->clutch = ctl.clutch;
         if (ctl.set & AI_PLUGIN_CTRL_HANDBRAKE) in->handbrake = ctl.handbrake;
-        if (ctl.set & AI_PLUGIN_CTRL_GEAR) {
+        if ((ctl.set & AI_PLUGIN_CTRL_GEAR) && ctl.gear != AI_PLUGIN_GEAR_NONE) {
+            /* The driver's gear of this step, a direct request. AI_PLUGIN_GEAR_NONE with GEAR set asks none: the gear is
+               held, and the latch above keeps the automatic box and the stock controller's request off the car all the
+               same (a "keep" is never taken for a gear, the reverse least of all). */
             gear = ctl.gear < -1 ? -1 : ctl.gear > PHYS_GEARS_MAX ? PHYS_GEARS_MAX : ctl.gear;
             in->direct_on = 1;
             in->direct = (signed char)gear;
@@ -387,7 +393,10 @@ static void step_before(void *ctx, int id, PhysInput *in, double t) {
     e->applied[2] = in->brake;
     e->applied[3] = in->clutch;
     e->applied[4] = in->handbrake;
-    e->applied_gear = in->direct_on ? in->direct : in->select_gear;
+    /* The gear asked of the step: the plugin's direct gear; else the stock controller's request as the copy holds it,
+       which the physics gives to the first step of a call only (it says NONE on the others) and to no step while the
+       driver holds the gears (physics.c integrate leaves it out); else none. */
+    e->applied_gear = in->direct_on ? in->direct : (e->takes & PHYS_TAKE_GEAR) ? AI_PLUGIN_GEAR_NONE : in->select_gear;
 }
 
 /* After the step: the snapshot, numbered from the car's physics clock alone, nothing counted. The step's length h is
@@ -520,7 +529,11 @@ static void vehicle_of(AiPluginVehicle *v, const PhysVehData *d, int slot) {
     v->downshift_delay_s = d->downshift_delay_s;
     v->aero_drag_base = d->aero_drag_base;
     for (i = 0; i < 18; i++) v->aero_vec[i] = d->aero_vec[i];
-    for (i = 0; i < 3; i++) v->load_sens[i] = d->load_sens[i];
+    for (i = 0; i < 3; i++) {
+        v->load_sens[i] = d->load_sens[i];
+        v->load_sens_lat[i] = d->load_sens_lat[i];
+        v->load_sens_long[i] = d->load_sens_long[i];
+    }
     v->dry_lat_long[0] = d->dry_lat_long[0];
     v->dry_lat_long[1] = d->dry_lat_long[1];
     v->slip_peak_lat = d->slip_peak_lat;
@@ -630,7 +643,13 @@ void ai_plugin_add(const Bot *b) {
     }
     /* A car on the AI's own model (its PM refused by the player's model, docs/AI_PLAYER_PHYSICS.md) has no id and no
        steps. */
-    if (g_hooked && phys_full_id(b->car)) step_car_put(phys_full_id(b->car), b->slot);
+    if (g_hooked && phys_full_id(b->car)) {
+        StepCar car;
+        memset(&car, 0, sizeof(car));
+        car.id = phys_full_id(b->car);
+        car.slot = b->slot;
+        step_car_put(&car);
+    }
 }
 
 void ai_plugin_boot(int slot) {

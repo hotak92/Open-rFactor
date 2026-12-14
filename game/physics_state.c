@@ -778,6 +778,12 @@ int phys_veh_data(const void *car, PhysVehData *out) {
     out->load_sens[0] = c->tyre[0].load_sens[0];
     out->load_sens[1] = c->tyre[0].load_sens[1];
     out->load_sens[2] = c->tyre[0].load_sens[2];
+    /* The load cubics the player's tyre applies (tyre_consts): LoadSensLat, else LoadSens, and LoadSensLong, else
+       LoadSens, in the player's precision (double on the PC's build). */
+    for (i = 0; i < 3; i++) {
+        out->load_sens_lat[i] = (float)c->tyre[0].pl_lat_sens[i];
+        out->load_sens_long[i] = (float)c->tyre[0].pl_long_sens[i];
+    }
     out->dry_lat_long[0] = c->tyre[0].grip_lat;
     out->dry_lat_long[1] = c->tyre[0].grip_long;
     lc = c->tyre[0].lat_curve >= 0 && c->tyre[0].lat_curve < d->curve_count ? &d->curves[c->tyre[0].lat_curve] : 0;
