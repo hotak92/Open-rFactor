@@ -14,7 +14,7 @@ simulation is the game's to the byte (section "Off: the game's, to the byte").
 | model | one body, the AI suspension and tyre | the multibody model of the car's own PM, built from its own vehicle and setup (`mb_setup`) |
 | step | 1/80 s (`AIMinPassesPerTick`), on the steps' workers | 1/360 s, the human's: 360 steps a second of physics time, on the steps' thread, in the game's order (section "How a car is stepped") |
 | tyre and grip | the AI tyre, the track's `AIDryGrip` / `AIWetGrip`, the driver's skill | the player's tyre (`tyre_eval`), the human's grip: no AI grip key acts on its body |
-| gearbox | the object's own box, the controller's gear requests | the player's automatic box with the auto clutch, Auto Lift and Auto Blip shifts the forward gears (the controller still asks first from neutral, neutral and reverse); the vehicle's own HDV (`SemiAutomatic`, shift times, lift and blip) does the rest |
+| gearbox | the object's own box, the controller's gear requests | the player's automatic box with the auto clutch, Auto Lift and Auto Blip shifts the forward gears (the controller still asks first from neutral, neutral and reverse); the vehicle's own HDV (`SemiAutomatic`, shift times, lift and blip) does the rest. A car an external plugin shifts has these step aside for it ([AI_PLUGIN.md](AI_PLUGIN.md), "The controls") |
 | controller | the stock AI | the stock AI, planning on the player's tyre: its tables, its speed profile, its ground and its compounds' grips from the player's tyre (section "The controller plans on the player's tyre") |
 | damage | the AI's | the player's mechanical model (wheels off, bends, wings, parts), spared as an AI car's (`g_ai_spared`); no dents drawn, nothing in the human's Incident stream |
 | wetness | the path's (`w_on`) | the path's, as the AI's (not the human's lateral table) |
@@ -83,14 +83,22 @@ typedef struct PhysStepHook {
     void (*before)(void *ctx, int id, PhysInput *in, double t); /* the controls of this step */
     void (*after)(void *ctx, int id, double t);                 /* the step done: read only */
     void *ctx;
+    int (*aids)(void *ctx, int id); /* what the driver takes over for a car: PHYS_TAKE_CMD/GEAR/CLUTCH, 0 none */
 } PhysStepHook;
 void phys_set_step_hook(const PhysStepHook *hook); /* 0 clears it */
 int phys_full_id(const void *car);                 /* the id of a car's saved state */
 ```
 
 - `before` gets a copy of the call's commands to change: `steer` (-1 to 1 of the AI's lock), `throttle`, `brake`
-  (0 to 1), `handbrake`. A hook that changes nothing changes nothing.
+  (0 to 1), `handbrake`, `clutch` (the Clutch In pedal) and the direct gear (`direct_on`, `direct`). A hook that
+  changes nothing changes nothing.
 - `after` is a read-only moment: the `phys_*` readers of the loaded car read the car at the step's end.
+- `aids` says what the driver takes over for a car (`PHYS_TAKE_*`, physics.h), asked at its call's start (the aid
+  levels, `aids_read`) and at each step (the command path): `CMD` the car's commands are the driver's (the step reads
+  its copy as the player's commands), `GEAR` it asks the gears (the automatic box, Auto Lift and Auto Blip step aside,
+  the auto clutch stays), `CLUTCH` it works the clutch too (the auto clutch steps aside). 0: the car keeps the aids of
+  an AI car on the player's model; NULL: no driver takes any. The latch is the driver's to keep (the plugin point holds
+  it per car, its last control answer's); the physics only reads it.
 - `id` is the car's model id (above 1, never 0 for such a car; `phys_full_id` gives it from a bot's saved state); `t`
   the car's physics clock in seconds, at the step's start before and at its end after. It goes 1/360 s further at each
   step and stands still while the car takes none, and its zero is the car's own, not the session's: a driver counts
@@ -99,9 +107,11 @@ int phys_full_id(const void *car);                 /* the id of a car's saved st
 - The hook allocates nothing, draws nothing and touches only the car it is given: the simulation stays the same byte
   for byte whatever the thread count. Without a hook (the default) nothing is called.
 - **Its user: the AI's plugin point** ([AI_PLUGIN.md](AI_PLUGIN.md), "The steps"). A plugin the player names in his
-  profile and that asks for the steps has the hook set for a session run with this choice on: it receives each car's
-  state after each of its steps, numbered by the car's steps from its first of the session and stamped with its
-  physics time (360 a second). Without this choice a plugin receives no steps (it is told the sessions and their cars
+  profile and that asks for the steps or the controls has the hook set for a session run with this choice on: it
+  receives each car's state after each of its steps, numbered by the car's steps from its first of the session and
+  stamped with its physics time (360 a second), and a plugin that asks for the controls gives them before each step
+  ([AI_PLUGIN.md](AI_PLUGIN.md), "The controls"), the `aids` latch stepping the automatic aids aside for a car it
+  shifts. Without this choice a plugin receives no steps and gives no controls (it is told the sessions and their cars
   only).
 
 ## The controller plans on the player's tyre
