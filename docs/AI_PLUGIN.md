@@ -62,9 +62,11 @@ for the next one, and a plugin may keep from session to session what it learnt.
 **A failure leaves the game as it was.** A library that cannot be opened or is refused, a plugin that does not take a
 session: one line in `log.txt`, and the session runs with the port's AI. A plugin that fails during a session (it does
 not take a car, a snapshot or a control): one line, and nothing more is asked of it in that session; the step hook is
-cleared, so the stock controller's own commands apply untouched from then on, and `ai_plugin_session_end` still comes
-at the end, that it closes what it opened. The engine itself never fails from a plugin's answer: every answer is a
-number, and the game goes on.
+cleared and every car's latch let go, so the stock controller's own commands and the automatic aids apply from the
+car's next step on — within the call the failure fell in, not at the next one (the gearbox's aids are each step's:
+[AI_PLAYER_PHYSICS.md](AI_PLAYER_PHYSICS.md), "The step hook") — and `ai_plugin_session_end` still comes at the end,
+that it closes what it opened. The engine itself never fails from a plugin's answer: every answer is a number, and the
+game goes on.
 
 A program that ends in a session (a crash, a test's end) gives no end to its plugin: one writes what it must keep as
 it goes.
@@ -123,7 +125,10 @@ made in `ai_plugin.c`, from what the hook gives, a model's id and the car's phys
 - **The car.** The hook names the car by its model's id (`phys_full_id`). As each car is told to the plugin, its id is
   put in a small table of the plugin point (more than twice the field's size, the id's low bits its place), taken out
   when the car leaves: a step finds its car there without a search. A car that is not in it, the player's car under
-  the AI or a car still being planted, is not told.
+  the AI or a car still being planted, is not told. A car's record holds its clock origin, its call's and its step's
+  bookkeeping and the latch of what its driver takes over; when a car leaves, the table is made again and every other
+  car's record goes back whole: **Boot of one car does not touch the others** (a car driven keeps its gears and its
+  step numbers).
 - **The step's number, from the clock.** Before the car's first step since it was told, the plugin point notes the
   car's physics clock: its zero for the session. After each step, h is the clock's advance over the step,
   `physics_hz` the whole number nearest 1 / h (360), and `step` the car's steps since its zero, (clock - zero) / h to
@@ -178,6 +183,16 @@ handbrake (0..1), clutch (0..1, the Clutch In pedal, 1 pressed) and gear (-1 rev
 the car's last forward gear, neutral). A plugin that asks for the controls and sets nothing changes nothing: the race
 is byte-identical to the same session without it.
 
+**The gear channel, per step.** As filled, `gear` is the stock controller's request for the step: a gear at the first
+step of a call that carries one, `AI_PLUGIN_GEAR_NONE` at every other step of that call (the stock controller decides
+at its tick of 1/40 s; the physics takes its request at the call's first step only, and the control says so). A plugin
+that sets `AI_PLUGIN_CTRL_GEAR` gives the step its direct gear: **`AI_PLUGIN_GEAR_NONE` left there with GEAR set asks
+no gear of the step** (the gear is held, the box staying stepped aside): the keep is never taken for a gear to engage.
+**While a plugin holds GEAR, the gears are its alone**: the stock controller's own request is not applied, whatever it
+asks (first from neutral, neutral, reverse), and a direct gear the plugin asks again is simply still its request — it
+is never left for the stock's. A direct gear that differs from the last one asked is a request; one asked again is not
+a new one.
+
 **The gears and the clutch, per car.** Which aids step aside is chosen by the fields the plugin sets, per car:
 
 - **The plugin sets GEAR only.** The automatic box (Shift Mode), Auto Lift and Auto Blip step aside for that car: the
@@ -188,10 +203,12 @@ is byte-identical to the same session without it.
   full external ownership of the box). Launch and stall become the driver's job.
 
 The engine latches what a car's last answer took (`PHYS_TAKE_*` in `physics.h`): the aid levels read it at the call's
-start, the command path at each step. The latch is cleared when the car leaves, at the session's end and at any
-failure, so the stock controller's own commands apply untouched from then on. The plugin point says the change in the
-log once (the lines above): which aids a car keeps is read from the run. A parked car takes no step and so no control
-call; its last controls are never applied.
+start, the command path at each step — the gearbox's aids too, so a latch that changes or is let go within a call is
+that step's at once. The latch is cleared when the car leaves, at the session's end and at any failure, so the stock
+controller's own commands and the automatic aids apply from the car's next step on, in the same call. The plugin point
+says the change in the log once (the lines above): which aids a car keeps is read from the run. A parked car takes no
+step and so no control call; its last controls are never applied. Booting another car leaves a driven car's latch as
+it is.
 
 **A quiet plugin is not timed out.** The engine learns only from a non-zero answer: a plugin that answers 0 forever
 keeps driving, and one that hangs blocks the steps' thread (the simulation waits on it, as it waits on the physics).
@@ -218,17 +235,21 @@ keeps):
   geometry (`LeftWheelBase`, the wheel tracks, `CGHeight`, `BodyCenter`), the applied rev limit, the mounted rolling
   radii, the built torque curve (rpm and N m, full and closed throttle; the engine's general multipliers are applied
   at its evaluation, not baked into the points), the box's kind (`SemiAutomatic`), whether the clutch keys were
-  found, the shift delays, the body's base drag and direction vectors, the tyre's grip by load (`LoadSens`) and slip
-  (the slip curves' peaks), `DryLatLong`, the rolling resistance, and each corner's full-pedal brake torque at the
-  optimum with the applied brake pressure. The groups are under a `valid` mask (`AI_PLUGIN_VEH_*`). The reader is
-  `phys_veh_data` (`physics.h`), over the car's saved state and its definition; it writes nothing.
+  found, the shift delays, the body's base drag and direction vectors, the tyre's grip by load (`LoadSens`; and as the
+  player's tyre applies it, `load_sens_lat` and `load_sens_long`: the load cubics of the two axes, `LoadSensLat` else
+  `LoadSens` and `LoadSensLong` else `LoadSens`), its grip by slip (the slip curves' peaks), `DryLatLong`, the rolling
+  resistance, and each corner's full-pedal brake torque at the optimum with the applied brake pressure. The groups are
+  under a `valid` mask (`AI_PLUGIN_VEH_*`). The reader is `phys_veh_data` (`physics.h`), over the car's saved state and
+  its definition; it writes nothing.
 
 ## The applied echo
 
 Each snapshot says what the step consumed, the `applied_*` fields: `applied_set` (the `AI_PLUGIN_CTRL_*` bits the
 plugin set on this step, 0 when it set none or asks for no control), the merged steer, throttle, brake, clutch and
-handbrake the step was given, and `applied_gear_request` (the gear asked of the step — the plugin's direct gear, else
-the call's own request, `AI_PLUGIN_GEAR_NONE` when none). With nothing written the fields mirror the stock
+handbrake the step was given, and `applied_gear_request` (the gear asked of the step: the plugin's direct gear where it
+gave one on this step; else the stock controller's request, which the physics takes at the **first step of a call
+only** — a call's other steps say `AI_PLUGIN_GEAR_NONE`, whatever the call's request — and never while the plugin
+holds GEAR; `AI_PLUGIN_GEAR_NONE` when none was asked). With nothing written the fields mirror the stock
 controller's own commands; with a field written they carry the plugin's. This is what the physics was **given** for
 the step, the command before its consumers: the post-step effects are the snapshot's existing fields (`gear`, `rpm`,
 the wheels). An external driver acknowledges application against this echo, not merely receipt: the controls written
@@ -306,16 +327,28 @@ interface (without it the plugin receives only, as above):
 |---|---|---|
 | `receive` (default) | `STEP` | the snapshots only, no control |
 | `control0` | `STEP`, `CONTROL` | sets nothing: the race must stay byte-identical to the same session without it (the zero-write proof) |
-| `gear` | `STEP`, `CONTROL` | writes the stock gear back each step (holding the engaged gear when the stock keeps): the automatic box, Auto Lift and Auto Blip step aside, the auto clutch stays |
+| `gear` | `STEP`, `CONTROL` | writes the stock gear back each step as it came, a keep (`AI_PLUGIN_GEAR_NONE`) left one: the automatic box, Auto Lift and Auto Blip step aside, the auto clutch stays |
 | `gearclutch` | `STEP`, `CONTROL` | writes the stock gear and the clutch released: the auto clutch steps aside too |
+| `gearhold` | `STEP`, `CONTROL` | asks neutral at its first call, then holds it (GEAR set, `AI_PLUGIN_GEAR_NONE`) whatever the stock controller asks (it asks first from neutral at every call): the car must stay in neutral, the gears the driver's alone |
 | `data` | `STEP`, `DATA` | dumps the track to `ai_plugin_track.csv` and the first car's merged data to `ai_plugin_vehicle.txt` of the log folder |
 
 In the control modes the plugin checks each snapshot's applied echo against the control call of the same step (the
-fields it wrote and the stock ones it held, which pass through unchanged and so compare exactly), and counts the
-mismatches; it logs the control calls and the mismatches now and then as the snapshots come (a session cut short by
-the smoke run's `QuitAfter` still leaves them), and at its end. The `gear` and `gearclutch` modes write the stock
-controller's gear back: the stock controller on the player's model leaves the forward shifting to the automatic box
-(it asks only first from neutral, neutral and reverse), so with the box stepped aside a car whose gear is merely
-echoed keeps mostly to neutral — these modes prove the aid lift, the gear and clutch path and the echo, not a driving
-line; an external driver plans its own gears (the auto clutch stays on in `gear`, so launch is the engine's; in
-`gearclutch` launch and stall are the driver's).
+fields it wrote and the stock ones it held, which pass through unchanged and so compare exactly; the gear is the one it
+gave, else the stock controller's request as the call handed it for that step), counts the mismatches, and counts the
+stock controller's gear requests handed again within a call's steps (they come at a call's first step only: a request
+at two steps nearer than the call's 9 is the engine repeating one on steps that consume none). In the gear modes it
+counts the stock's requests against the driver's gear, and the snapshots in a gear that is not the driver's (neither
+the one it gives at the step nor the last it asked, a change going in while it holds; neutral excepted, every change
+passing through it): both 0 when the gears are the driver's alone, and the keep never taken for a gear (the reverse
+least of all). It logs the counts now and then as the snapshots come (a session cut short by the
+smoke run's `QuitAfter` still leaves them), and at its end:
+
+```
+ai plugin: ai plugin example: session <n>: <n> control calls, <n> echo mismatches, <n> stock gear requests within a call's steps[, <n> stock gear requests against the driver's, <n> snapshots in another gear than the driver's]
+```
+
+The `gear` and `gearclutch` modes write the stock controller's gear back: the stock controller on the player's model
+leaves the forward shifting to the automatic box (it asks only first from neutral, neutral and reverse), so with the
+box stepped aside a car whose gear is merely echoed keeps mostly to first — these modes prove the aid lift, the gear
+and clutch path and the echo, not a driving line; an external driver plans its own gears (the auto clutch stays on in
+`gear`, so launch is the engine's; in `gearclutch` launch and stall are the driver's).

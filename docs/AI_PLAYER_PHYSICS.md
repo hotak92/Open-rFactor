@@ -91,7 +91,8 @@ int phys_full_id(const void *car);                 /* the id of a car's saved st
 
 - `before` gets a copy of the call's commands to change: `steer` (-1 to 1 of the AI's lock), `throttle`, `brake`
   (0 to 1), `handbrake`, `clutch` (the Clutch In pedal) and the direct gear (`direct_on`, `direct`). A hook that
-  changes nothing changes nothing.
+  changes nothing changes nothing. The copy's `select_gear` is the stock controller's gear request as this step takes
+  it: the call's request at the call's first step, `PHYS_NO_GEAR` at the others (they consume none).
 - `after` is a read-only moment: the `phys_*` readers of the loaded car read the car at the step's end.
 - `aids` says what the driver takes over for a car (`PHYS_TAKE_*`, physics.h), asked at its call's start (the aid
   levels, `aids_read`) and at each step (the command path): `CMD` the car's commands are the driver's (the step reads
@@ -99,6 +100,15 @@ int phys_full_id(const void *car);                 /* the id of a car's saved st
   the auto clutch stays), `CLUTCH` it works the clutch too (the auto clutch steps aside). 0: the car keeps the aids of
   an AI car on the player's model; NULL: no driver takes any. The latch is the driver's to keep (the plugin point holds
   it per car, its last control answer's); the physics only reads it.
+- **The gears are the driver's alone while it holds `GEAR`.** The call's request (the port's test words', the stock
+  controller's `select_gear`) goes with the call's first step, and is then left out: the stock controller's gear never
+  overrides the driver's direct gear, a gear of the driver's that it asks again included (a repeated direct gear is no
+  new request, and needs no stock one beside it).
+- **The latch is each step's.** The gearbox's aids of a step (`aids_pass`: the shift mode, the auto clutch, Auto Lift
+  and Auto Blip) are the automatic ones of an AI car on the player's model less the latch of that step, read after the
+  hook's `before`: a driver that takes the gears or gives them back within a call, or fails in it, has the box step
+  aside or return at that step, the call's own steps still to run included. The aid levels of the call (`g_aid`: the
+  weight the aids put in the tank) stay those of its start.
 - `id` is the car's model id (above 1, never 0 for such a car; `phys_full_id` gives it from a bot's saved state); `t`
   the car's physics clock in seconds, at the step's start before and at its end after. It goes 1/360 s further at each
   step and stands still while the car takes none, and its zero is the car's own, not the session's: a driver counts

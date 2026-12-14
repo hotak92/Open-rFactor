@@ -10,12 +10,16 @@
    the interface; without it the plugin receives only, as before:
      receive    the snapshots only (AI_PLUGIN_CAP_STEP), no control asked;
      control0   the controls asked (AI_PLUGIN_CAP_CONTROL) but nothing set: the race must stay byte-identical;
-     gear       the stock gear written back each step (the automatic box, Auto Lift and Auto Blip step aside);
+     gear       the stock gear written back each step, a "keep" left one (the automatic box, Auto Lift and Auto Blip
+                step aside);
      gearclutch the stock gear and the clutch released written back (the auto clutch steps aside too);
+     gearhold   neutral asked once, then held (GEAR set, AI_PLUGIN_GEAR_NONE) whatever the stock controller asks (it
+                asks first from neutral at every call): the car must stay in neutral, the gears the driver's alone;
      data       the track and the first car's merged data dumped to the log folder (AI_PLUGIN_CAP_DATA).
    In the control modes the plugin checks each snapshot's applied echo against the control call of the same step (the
-   commands it wrote and the stock ones it held), and counts the mismatches. Built by build.py; it needs
-   game/ai_plugin_abi.h and nothing of the engine. */
+   commands it wrote and the stock ones it held), counts the mismatches, and that the stock controller's gear request
+   comes at a call's first step only; in the gear modes, that the stock's request never overrides the driver's gear.
+   Built by build.py; it needs game/ai_plugin_abi.h and nothing of the engine. */
 
 #include "ai_plugin_abi.h"
 
@@ -34,6 +38,10 @@
 #define MODE_GEAR 2
 #define MODE_GEARCLUTCH 3
 #define MODE_DATA 4
+#define MODE_GEARHOLD 5
+/* The steps of a call of a car (the stock AI's pass is 1/40 s, the steps 1/360 s): the stock controller asks a gear
+   once a call, so its request never comes at two steps nearer than this. */
+#define EXAMPLE_CALL_STEPS 9
 
 typedef struct ExampleCar {
     int32_t slot;            /* 0: no car of this slot was told */
@@ -43,12 +51,19 @@ typedef struct ExampleCar {
     uint64_t first, last;    /* the step of its first and of its last snapshot */
     double first_time, last_time; /* their physics times */
     /* The last control call of this car (the echo check): the stock commands received, the fields written, the gear
-       asked. have_ctl 0 until its first control call (a car that takes no step has none). */
+       asked. have_ctl 0 until its first control call (a car that takes no step has none). ctl_gear_in: the stock
+       controller's gear the call handed (a "keep" is AI_PLUGIN_GEAR_NONE). */
     int have_ctl;
     uint32_t ctl_set;
     float ctl_steer, ctl_throttle, ctl_brake, ctl_clutch, ctl_handbrake;
     int32_t ctl_gear;
-    int32_t cur_gear;        /* the gear engaged at its last snapshot (the gear mode holds it when the stock keeps) */
+    int32_t ctl_gear_in;
+    int asked;                /* gearhold: the car's neutral was asked (then it is held) */
+    int32_t target;           /* the last gear the plugin asked of the car (AI_PLUGIN_GEAR_NONE before one): it is the
+                                 driver's gear while the plugin holds, the change's steps included */
+    /* The stock controller's gear requests (its own rate is the call's): the step of the last one handed. */
+    int req_seen;
+    uint64_t req_step;
 } ExampleCar;
 
 typedef struct Example {
@@ -60,10 +75,26 @@ typedef struct Example {
     uint32_t written;        /* the lines of the CSV file */
     uint32_t control_calls;  /* the control calls received (0 when no control asked) */
     uint32_t echo_bad;       /* the snapshots whose applied echo did not match the control call of the step */
+    uint32_t req_again;      /* the stock controller's gear requests handed at two steps nearer than a call's */
+    uint32_t stock_against; /* the control calls where the plugin gave a gear and the stock controller handed another */
+    uint32_t gear_off;      /* the snapshots in a gear that is not the driver's: neither the one the plugin gives at
+                            * the step nor the last it asked (a change goes in while the plugin holds), neutral excepted
+                            * (every change passes through it) */
     int data_car_done;       /* the first car's merged data dumped */
     FILE *csv;
     ExampleCar cars[EXAMPLE_CARS];
 } Example;
+
+/* The counts of the control checks, for the log: the control calls, the echo mismatches, and the stock controller's
+   gear requests handed again within a call (they come at a call's first step only); in the gear modes, the stock's
+   requests against the driver's gear and the snapshots in another gear than the driver's. */
+static void controls_said(const Example *e, char out[320]) {
+    snprintf(out, 320, "%u control calls, %u echo mismatches, %u stock gear requests within a call's steps",
+             e->control_calls, e->echo_bad, e->req_again);
+    if (e->mode == MODE_GEAR || e->mode == MODE_GEARCLUTCH || e->mode == MODE_GEARHOLD)
+        snprintf(out + strlen(out), 320 - strlen(out), ", %u stock gear requests against the driver's, %u snapshots in "
+                 "another gear than the driver's", e->stock_against, e->gear_off);
+}
 
 /* The car of a slot: 0 for a slot out of the table (it is counted in Example.beyond). */
 static ExampleCar *car_by_slot(Example *e, int32_t slot) {
@@ -128,9 +159,10 @@ static void csv_write(Example *e, const AiPluginSnapshot *s) {
        smoke run's QuitAfter leaves through the race) still leaves its control calls and echo mismatches. */
     if (e->written % 2000 == 0) fflush(f);
     if (e->written % 30000 == 0) {
-        char line[160];
-        snprintf(line, sizeof(line), EXAMPLE_NAME ": session %u: %u snapshots so far, %u control calls, %u echo "
-                 "mismatches", e->session, e->written, e->control_calls, e->echo_bad);
+        char line[400], note[320];
+        controls_said(e, note);
+        snprintf(line, sizeof(line), EXAMPLE_NAME ": session %u: %u snapshots so far, %s", e->session, e->written,
+                 note);
         e->log_line(line);
     }
 }
@@ -197,8 +229,11 @@ static void vehicle_dump(Example *e, const AiPluginVehicle *v) {
             v->semi_automatic, v->clutch_present, (double)v->upshift_delay_s, (double)v->downshift_delay_s);
     fprintf(f, "aero_drag_base %.9g\n", (double)v->aero_drag_base);
     for (i = 0; i < 18; i++) fprintf(f, "aero_vec[%d] %.9g\n", i, (double)v->aero_vec[i]);
-    fprintf(f, "load_sens %.9g %.9g %.9g\ndry_lat_long %.9g %.9g\n", (double)v->load_sens[0], (double)v->load_sens[1],
-            (double)v->load_sens[2], (double)v->dry_lat_long[0], (double)v->dry_lat_long[1]);
+    fprintf(f, "load_sens %.9g %.9g %.9g\n", (double)v->load_sens[0], (double)v->load_sens[1], (double)v->load_sens[2]);
+    fprintf(f, "load_sens_lat %.9g %.9g %.9g\nload_sens_long %.9g %.9g %.9g\n", (double)v->load_sens_lat[0],
+            (double)v->load_sens_lat[1], (double)v->load_sens_lat[2], (double)v->load_sens_long[0],
+            (double)v->load_sens_long[1], (double)v->load_sens_long[2]);
+    fprintf(f, "dry_lat_long %.9g %.9g\n", (double)v->dry_lat_long[0], (double)v->dry_lat_long[1]);
     fprintf(f, "slip_peak_lat %.9g\nslip_peak_long %.9g\nslip_at_peak %.9g\nrolling_resistance %.9g\n",
             (double)v->slip_peak_lat, (double)v->slip_peak_long, (double)v->slip_at_peak,
             (double)v->rolling_resistance);
@@ -257,13 +292,14 @@ AI_PLUGIN_EXPORT int ai_plugin_session_begin(const AiPluginHost *host, const AiP
     else if (mode && !strcmp(mode, "gear")) e->mode = MODE_GEAR;
     else if (mode && !strcmp(mode, "gearclutch")) e->mode = MODE_GEARCLUTCH;
     else if (mode && !strcmp(mode, "data")) e->mode = MODE_DATA;
+    else if (mode && !strcmp(mode, "gearhold")) e->mode = MODE_GEARHOLD;
     if (e->log_dir[0]) csv_open(e, e->log_dir); /* when it fails, its line is in the log */
     if (e->mode == MODE_DATA && e->log_dir[0] && session->track) track_dump(e, session->track);
     memset(instance, 0, sizeof(*instance));
     instance->struct_size = (uint32_t)sizeof(*instance);
     instance->abi_version = AI_PLUGIN_ABI_VERSION;
     instance->capabilities = AI_PLUGIN_CAP_STEP;
-    if (e->mode == MODE_CONTROL0 || e->mode == MODE_GEAR || e->mode == MODE_GEARCLUTCH)
+    if (e->mode == MODE_CONTROL0 || e->mode == MODE_GEAR || e->mode == MODE_GEARCLUTCH || e->mode == MODE_GEARHOLD)
         instance->capabilities |= AI_PLUGIN_CAP_CONTROL;
     if (e->mode == MODE_DATA) instance->capabilities |= AI_PLUGIN_CAP_DATA;
     instance->plugin = e;
@@ -283,6 +319,7 @@ AI_PLUGIN_EXPORT int ai_plugin_car_add(void *plugin, const AiPluginCar *car) {
     }
     memset(c, 0, sizeof(*c));
     c->slot = car->slot;
+    c->target = AI_PLUGIN_GEAR_NONE;
     /* The text is the engine's, for the call only: what is kept is copied. The path is kept by its name. */
     if (car->vehicle_file) {
         const char *slash = strrchr(car->vehicle_file, '/');
@@ -305,8 +342,10 @@ AI_PLUGIN_EXPORT int ai_plugin_car_remove(void *plugin, int32_t slot) {
 }
 
 /* The controls before a step (the control modes): the stock commands are given; the plugin writes back what its mode
-   says and holds the rest. control0 writes nothing (the race must stay the same); gear writes the stock gear;
-   gearclutch writes the stock gear and the clutch released. The values received are kept for the echo check. */
+   says and holds the rest. control0 writes nothing (the race must stay the same); gear writes the stock gear as it
+   came, a "keep" (AI_PLUGIN_GEAR_NONE) left one: the engine asks no gear of the step and keeps the box stepped aside;
+   gearclutch adds the clutch released; gearhold asks neutral at its first call and holds it then, the stock's request
+   seen and not followed. The values received and given are kept for the checks of the echo. */
 AI_PLUGIN_EXPORT int ai_plugin_car_control(void *plugin, int32_t slot, AiPluginControl *control) {
     Example *e = plugin;
     ExampleCar *c = car_by_slot(e, slot);
@@ -319,14 +358,16 @@ AI_PLUGIN_EXPORT int ai_plugin_car_control(void *plugin, int32_t slot, AiPluginC
         c->ctl_clutch = control->clutch;
         c->ctl_handbrake = control->handbrake;
         c->ctl_gear = control->gear;
+        c->ctl_gear_in = control->gear;
         c->ctl_set = 0;
-        if (e->mode == MODE_GEAR || e->mode == MODE_GEARCLUTCH) {
-            /* Write the stock gear back; when the stock controller keeps (no gear asked), hold the gear engaged at the
-               last snapshot, that the car keeps its gear rather than asking reverse for the "keep" sentinel. */
-            int32_t g = control->gear;
-            if (g == AI_PLUGIN_GEAR_NONE) g = c->cur_gear;
-            control->gear = g;
-            c->ctl_gear = g;
+        if (e->mode == MODE_GEAR || e->mode == MODE_GEARCLUTCH || e->mode == MODE_GEARHOLD) {
+            if (e->mode == MODE_GEARHOLD) {
+                /* Neutral once, then held: the stock controller asks first from neutral at every call, and none of its
+                   requests may go in. */
+                control->gear = c->asked ? AI_PLUGIN_GEAR_NONE : 0;
+                c->asked = 1;
+                c->ctl_gear = control->gear;
+            }
             control->set = AI_PLUGIN_CTRL_GEAR;
             if (e->mode == MODE_GEARCLUTCH) {
                 control->set |= AI_PLUGIN_CTRL_CLUTCH;
@@ -354,16 +395,31 @@ AI_PLUGIN_EXPORT int ai_plugin_car_step(void *plugin, const AiPluginSnapshot *s)
     c->last = s->step;
     c->last_time = s->physics_time;
     c->snapshots++;
-    c->cur_gear = s->gear;
     /* The applied echo against the control call of this step: the fields written and the stock ones held. The values
-       pass through unchanged, so they compare exactly. Without a control call (receive mode) the echo is the stock
-       controller's, applied_set 0. */
+       pass through unchanged, so they compare exactly; the gear is the one the plugin gave, else the stock controller's
+       request as the call handed it for this step (none on a call's other steps). Without a control call (receive mode)
+       the echo is the stock controller's, applied_set 0. */
     if (c->have_ctl) {
+        /* The stock controller asks a gear once a call, at its first step: a request handed again within the call's
+           steps is one the engine repeats on steps that consume none. */
+        if (c->ctl_gear_in != AI_PLUGIN_GEAR_NONE) {
+            if (c->req_seen && (int64_t)s->step - (int64_t)c->req_step < EXAMPLE_CALL_STEPS) e->req_again++;
+            c->req_seen = 1;
+            c->req_step = s->step;
+        }
         if (s->applied_set != c->ctl_set || s->applied_steer != c->ctl_steer ||
             s->applied_throttle != c->ctl_throttle || s->applied_brake != c->ctl_brake ||
             s->applied_clutch != c->ctl_clutch || s->applied_handbrake != c->ctl_handbrake ||
             s->applied_gear_request != c->ctl_gear)
             e->echo_bad++;
+        /* The driver's gear is the car's: the stock controller's own request is not followed while the plugin holds the
+           gears, and the gear engaged is the plugin's (the one it gives at the step, or the last it asked: its change
+           goes in while it holds), or neutral on the way. */
+        if (c->ctl_set & AI_PLUGIN_CTRL_GEAR) {
+            if (c->ctl_gear_in != AI_PLUGIN_GEAR_NONE && c->ctl_gear_in != c->ctl_gear) e->stock_against++;
+            if (c->ctl_gear != AI_PLUGIN_GEAR_NONE) c->target = c->ctl_gear;
+            if (s->gear != c->ctl_gear && s->gear != c->target && s->gear != 0) e->gear_off++;
+        }
     } else if (s->applied_set != 0) {
         e->echo_bad++;
     }
@@ -396,9 +452,12 @@ AI_PLUGIN_EXPORT int ai_plugin_session_end(void *plugin) {
              e->session, total, e->written, e->csv ? "" : " (none was open)",
              e->beyond ? "; and some of slots out of the example's table" : "");
     e->log_line(line);
-    snprintf(line, sizeof(line), EXAMPLE_NAME ": session %u: %u control calls, %u echo mismatches", e->session,
-             e->control_calls, e->echo_bad);
-    e->log_line(line);
+    {
+        char note[320], said[400];
+        controls_said(e, note);
+        snprintf(said, sizeof(said), EXAMPLE_NAME ": session %u: %s", e->session, note);
+        e->log_line(said);
+    }
     if (e->csv) fclose(e->csv);
     free(e);
     return AI_PLUGIN_OK;
