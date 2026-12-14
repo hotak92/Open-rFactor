@@ -128,6 +128,18 @@ void aids_read(int direct) {
         lv[PHYS_AID_SHIFT] = 3;
         lv[PHYS_AID_CLUTCH] = 1;
         lv[PHYS_AID_LIFT] = lv[PHYS_AID_BLIP] = 1;
+        /* The external driver takes the car's gears (the step hook's latch, its last answer): the automatic box, Auto
+           Lift and Auto Blip step aside for it; the auto clutch stays unless the driver works the clutch too. The
+           vehicle's own gearbox (SemiAutomatic, shift times, lift and blip) still does the rest. Without the latch the
+           car keeps the automatic aids above. */
+        if (g_step_hook.aids) {
+            int takes = g_step_hook.aids(g_step_hook.ctx, g_car.mb_id);
+            if (takes & PHYS_TAKE_GEAR) {
+                lv[PHYS_AID_SHIFT] = 0;
+                lv[PHYS_AID_LIFT] = lv[PHYS_AID_BLIP] = 0;
+                if (takes & PHYS_TAKE_CLUTCH) lv[PHYS_AID_CLUTCH] = 0;
+            }
+        }
     }
     if (lv[PHYS_AID_STABILITY] || lv[PHYS_AID_BRAKING]) lv[PHYS_AID_ABS] = 2;
     if (lv[PHYS_AID_SHIFT]) lv[PHYS_AID_CLUTCH] = 1;

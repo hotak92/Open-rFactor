@@ -1510,6 +1510,10 @@ void integrate(const PhysInput *in, preal dt, int passes, int direct_steer) {
             c->steer_u1 = c->pl_steer_lock > 0 ? c->pl_steer / c->pl_steer_lock : 0;
         }
         g_pass_cmd = direct_steer ? 0 : pi;
+        /* An AI car on the player's model whose driver takes its commands (the step hook's latch): the merged copy is
+           read as the player's commands of the step (the clutch pedal and the direct gear among them). */
+        if (direct_steer == 2 && g_step_hook.aids && (g_step_hook.aids(g_step_hook.ctx, c->mb_id) & PHYS_TAKE_CMD))
+            g_pass_cmd = pi;
         player_step(c, pi, i == 0 ? pi : 0, h, throttle, brake, direct_steer);
         g_pass_cmd = 0;
         if (!direct_steer && g_head.on) head_step(c, h);

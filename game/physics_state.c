@@ -730,3 +730,66 @@ void phys_ai_jacks(const float lift[4]) {
     int i;
     for (i = 0; i < 4; i++) g_car.w[i].ai_lift = lift[i];
 }
+
+/* The merged vehicle of a car's saved state (physics.h PhysVehData): read from the state and its definition, the live
+   car untouched. The settings-applied values come from the built car (its ratios, final drive, lock, rev limit, brake
+   torque and pressure, the mounted radii and tyre), the geometry from the definition's merged HDV (no setting touches
+   it). The slip curves are the definition's built ones (curve_hermite's peak), not the global D's (curve_of reads D,
+   which is another car's here). */
+int phys_veh_data(const void *car, PhysVehData *out) {
+    const Car *c = car;
+    VehDef *d;
+    const Curve *lc, *nc;
+    const Kv *bc;
+    int i, n;
+    memset(out, 0, sizeof(*out));
+    if (!c) return 0;
+    d = c->def > 0 && c->def < g_def_n && g_defs[c->def] ? g_defs[c->def] : &g_def0;
+    out->mass_kg = c->mass;
+    out->gear_count = c->gear_count;
+    n = c->gear_count < PHYS_VEH_GEARS ? c->gear_count : PHYS_VEH_GEARS;
+    for (i = 1; i <= n; i++) out->gear_ratio[i - 1] = c->gear_ratio[i];
+    out->final_drive = c->final_drive;
+    out->steer_lock_rad = c->steer_lock;
+    out->wheelbase_m = kv_value(d->hdv, d->hdv_count, "SUSPENSION", "LeftWheelBase", 0, 0);
+    out->track_front_m = kv_value(d->hdv, d->hdv_count, "SUSPENSION", "FrontWheelTrack", 0, 0);
+    out->track_rear_m = kv_value(d->hdv, d->hdv_count, "SUSPENSION", "RearWheelTrack", 0, 0);
+    out->cog_height_m = kv_value(d->hdv, d->hdv_count, "GENERAL", "CGHeight", 0, 0.2f);
+    bc = kv_find(d->hdv, d->hdv_count, "BODYAERO", "BodyCenter");
+    if (bc && bc->n >= 3) for (i = 0; i < 3; i++) out->body_center[i] = bc->v[i];
+    out->rev_limit_rpm = c->rev_limit;
+    for (i = 0; i < 4; i++) out->radius[i] = c->w[i].roll_radius;
+    out->curve_n = c->torque_count < PHYS_VEH_CURVE ? c->torque_count : PHYS_VEH_CURVE;
+    for (i = 0; i < out->curve_n; i++) {
+        out->curve_rpm[i] = c->torque_rpm[i];
+        out->curve_torque[i] = c->torque_full[i];
+        out->curve_back[i] = c->torque_back[i];
+    }
+    out->semi_automatic = c->t.semi;
+    out->clutch_present = (c->t.miss & 5) == 0; /* bits 0 ClutchTorque, 2 ClutchFriction found */
+    out->upshift_delay_s = (float)c->t.delay[0];
+    out->downshift_delay_s = (float)c->t.delay[1];
+    out->aero_drag_base = c->aero[0].drag;
+    for (i = 0; i < 6; i++) {
+        out->aero_vec[i * 3] = c->body_dir[i][0];
+        out->aero_vec[i * 3 + 1] = c->body_dir[i][1];
+        out->aero_vec[i * 3 + 2] = c->body_dir[i][2];
+    }
+    out->load_sens[0] = c->tyre[0].load_sens[0];
+    out->load_sens[1] = c->tyre[0].load_sens[1];
+    out->load_sens[2] = c->tyre[0].load_sens[2];
+    out->dry_lat_long[0] = c->tyre[0].grip_lat;
+    out->dry_lat_long[1] = c->tyre[0].grip_long;
+    lc = c->tyre[0].lat_curve >= 0 && c->tyre[0].lat_curve < d->curve_count ? &d->curves[c->tyre[0].lat_curve] : 0;
+    nc = c->tyre[0].long_curve >= 0 && c->tyre[0].long_curve < d->curve_count ? &d->curves[c->tyre[0].long_curve] : 0;
+    out->slip_peak_lat = lc ? lc->ymax : 0;
+    out->slip_peak_long = nc ? nc->ymax : 0;
+    out->slip_at_peak = lc ? lc->xp * lc->step : 0;
+    out->rolling_resistance = c->tyre[0].rolling;
+    for (i = 0; i < 4; i++) {
+        out->brake_torque[i] = c->w[i].brake;
+        if (kv_find(d->hdv, d->hdv_count, k_corner_sec[i], "BrakeTorqueAI")) out->brake_torque_ai_present = 1;
+    }
+    out->brake_press_max = c->brake_pressure;
+    return 1;
+}

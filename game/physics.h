@@ -207,10 +207,22 @@ int phys_full_note(char *out, size_t cap);
    whatever the call the step falls in. The car is mid-call at both: its CG is its body's. The hook allocates nothing,
    draws nothing and keeps to the car it is given: the simulation stays the same byte for byte whatever the thread
    count. 0 clears it; without a hook (the default) nothing is called and nothing changes. */
+/* What the external driver takes over for a car (PhysStepHook.aids): the aids of an AI car on the player's model step
+   aside for it. CMD: the car's commands are the driver's (the step reads its copy as the player's commands, the clutch
+   pedal and the direct gear among them). GEAR: it asks the gears (the automatic box, Auto Lift and Auto Blip step
+   aside; the auto clutch stays, the driver doing its own rev-match through the throttle). CLUTCH: it works the clutch
+   too (the auto clutch steps aside as well). 0: the car keeps the aids of an AI car on the player's model. */
+#define PHYS_TAKE_CMD 1
+#define PHYS_TAKE_GEAR 2
+#define PHYS_TAKE_CLUTCH 4
 typedef struct PhysStepHook {
     void (*before)(void *ctx, int id, PhysInput *in, double t);
     void (*after)(void *ctx, int id, double t);
     void *ctx;
+    /* What the driver takes over for a car (PHYS_TAKE_*), asked at its call's start (the aid levels) and at each step
+       (the command path): the latch of its last answer. 0 when the car is not the driver's. NULL: no driver takes any
+       (the default hook, the steps received only). */
+    int (*aids)(void *ctx, int id);
 } PhysStepHook;
 void phys_set_step_hook(const PhysStepHook *hook);
 /* The player's tyres on two threads (port; PORTING "Cost of the simulation"): at each evaluation of the player's
@@ -707,6 +719,39 @@ void phys_bevel_teeth(int *driving, int *driven);
 float phys_hdv(const char *section, const char *key, int index, float fallback);
 /* A number from the engine ini. Missing key returns fallback. */
 float phys_engine(const char *key, int index, float fallback);
+/* The merged vehicle of a car's saved state (phys_state_save's buffer), for the AI's plugin point
+   (docs/AI_PLUGIN.md): every value the engine applies to that car, read from the state and its definition without
+   loading it (the definition's upgrades merged, the setup's settings applied over it). The steering lock is the AI's
+   (SteerLockRange's top, ai_consts), by which the plugin's steer is normalized; the ratios and final drive the
+   settings' picks; the rev limit the setting's; the torque curve the built car's points (rpm, N m, full and closed
+   throttle, the general multipliers applied at the evaluation, not here); the tyre numbers the left front's mounted
+   compound; the brake torque each corner's full-pedal value at the optimum. Reads only, writes nothing. 1 when the
+   state is a car and its definition is held; 0 otherwise (out then zeroed). Main thread, between the steps. */
+#define PHYS_VEH_GEARS 9
+#define PHYS_VEH_CURVE 64
+typedef struct PhysVehData {
+    float mass_kg;              /* the car's mass as the engine holds it (HDV Mass + its fuel) */
+    int gear_count;
+    float gear_ratio[PHYS_VEH_GEARS]; /* gears 1..min(gear_count, 9) */
+    float final_drive;
+    float steer_lock_rad;       /* the lock the engine applies (the AI's) */
+    float wheelbase_m, track_front_m, track_rear_m, cog_height_m, body_center[3];
+    float rev_limit_rpm;
+    float radius[4];            /* the mounted rolling radii, LF RF LR RR */
+    int curve_n;
+    float curve_rpm[PHYS_VEH_CURVE], curve_torque[PHYS_VEH_CURVE], curve_back[PHYS_VEH_CURVE];
+    int semi_automatic;
+    unsigned clutch_present;
+    float upshift_delay_s, downshift_delay_s;
+    float aero_drag_base, aero_vec[18]; /* the body's six direction vectors, Left Right Up Down Aft Fore */
+    float load_sens[3], dry_lat_long[2];
+    float slip_peak_lat, slip_peak_long, slip_at_peak;
+    float rolling_resistance;
+    float brake_torque[4];      /* full pedal at the optimum, LF RF LR RR */
+    unsigned brake_torque_ai_present;
+    float brake_press_max;
+} PhysVehData;
+int phys_veh_data(const void *car, PhysVehData *out);
 /* Bumps each time a vehicle's physics files are loaded. */
 int phys_generation(void);
 /* The HDV of the player's car (the path the physics read it from, under VehiclesDir), "" before one. */

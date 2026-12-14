@@ -3,9 +3,11 @@
 /* The AI's plugin point (port tool, docs/AI_PLUGIN.md): a library the player names in his profile is begun at each
    session, told its AI cars, and receives what each of them is after each step of its physics while it runs on the
    player's full model (~AI Player Physics, docs/AI_PLAYER_PHYSICS.md: the physics' step hook, phys_set_step_hook, set
-   here for the session). It gives nothing back: the AI is the port's own, and without a plugin named, or when one
-   cannot be loaded, is refused or fails, the game runs exactly as without the plugin point. The interface a plugin is
-   written against is ai_plugin_abi.h. */
+   here for the session). It may also be given the track and each car's merged data (AI_PLUGIN_CAP_DATA), and give a
+   car's controls back before each step (AI_PLUGIN_CAP_CONTROL): the fields it sets are taken, the rest held, and a car
+   it shifts has the automatic aids step aside. A plugin that gives nothing (or none named, or one that cannot be
+   loaded, is refused or fails) leaves the game exactly as without the plugin point. The interface a plugin is written
+   against is ai_plugin_abi.h. */
 #include "ai.h"
 #include "ai_plugin.h"
 #include "ai_plugin_abi.h"
@@ -78,6 +80,8 @@ static double g_tick_clock;
    more than twice the field's size, the id's low bits its place. */
 #define STEP_CARS 256 /* a power of two */
 _Static_assert(STEP_CARS >= 2 * GAME_FIELD_MAX, "the table of the stepped cars stays at least half empty");
+_Static_assert(AI_PLUGIN_MAX_GEARS == PHYS_VEH_GEARS, "the vehicle's gear ratios match the physics reader's");
+_Static_assert(AI_PLUGIN_CURVE_POINTS == PHYS_VEH_CURVE, "the vehicle's curve points match the physics reader's");
 typedef struct StepCar {
     int id;        /* the car's model's id; 0: a free place */
     int slot;      /* the car's slot (AiPluginCar.slot) */
@@ -86,6 +90,13 @@ typedef struct StepCar {
     double t_step; /* the car's physics clock at the start of the step in course */
     uint32_t tick; /* the AI's pass of the car's call in course (g_ticks) */
     double t_call; /* the car's physics clock at the start of that call (its first step in the pass) */
+    /* The controls of the step in course (the applied echo): what the plugin set (0 when it set none or asks for no
+       control), the merged commands the step consumes, and the gear asked of it. Captured before the step, handed in
+       its snapshot after. */
+    uint32_t takes;       /* what the driver takes over for the car (PHYS_TAKE_*), its last answer's latch */
+    uint32_t applied_set; /* the AI_PLUGIN_CTRL_* bits the plugin set on this step */
+    float applied[5];     /* steer, throttle, brake, clutch, handbrake: the merged commands */
+    int32_t applied_gear; /* the gear asked of the step (direct, else the call's request), PHYS_NO_GEAR none */
 } StepCar;
 static StepCar g_step_cars[STEP_CARS];
 
@@ -128,7 +139,10 @@ static int library_check(const char *path) {
         {AI_PLUGIN_STRUCT_CAR, (uint32_t)sizeof(AiPluginCar)},
         {AI_PLUGIN_STRUCT_SNAPSHOT, (uint32_t)sizeof(AiPluginSnapshot)},
         {AI_PLUGIN_STRUCT_WHEEL, (uint32_t)sizeof(AiPluginWheel)},
-        {AI_PLUGIN_STRUCT_CONTROL, (uint32_t)sizeof(AiPluginControl)}
+        {AI_PLUGIN_STRUCT_CONTROL, (uint32_t)sizeof(AiPluginControl)},
+        {AI_PLUGIN_STRUCT_TRACK, (uint32_t)sizeof(AiPluginTrack)},
+        {AI_PLUGIN_STRUCT_TRACK_POINT, (uint32_t)sizeof(AiPluginTrackPoint)},
+        {AI_PLUGIN_STRUCT_VEHICLE, (uint32_t)sizeof(AiPluginVehicle)}
     };
     size_t i;
     g_api.abi_version = (uint32_t (*)(void))plat_lib_symbol(g_lib, "ai_plugin_abi_version");
@@ -287,10 +301,40 @@ static void snapshot_of(AiPluginSnapshot *s, int slot, uint64_t step, uint32_t h
    loaded. Before the step it gives the controls as they are (the controls are reserved: a hook that changes nothing
    changes nothing) and notes the car's physics clock: at the car's first step since it was told, the zero its steps
    are counted from; at its first step in the AI's pass, the start of its call. */
+/* What the driver takes over for a car (PhysStepHook.aids): the latch of its last answer, read at the call's start
+   (the aid levels) and at each step (the command path). 0 for a car not told to the plugin. */
+static int step_aids(void *ctx, int id) {
+    StepCar *e = step_car(id);
+    (void)ctx;
+    return e ? (int)e->takes : 0;
+}
+
+/* The aid lift said once when the latch changes (the run's evidence of which aids a car keeps): the automatic box,
+   Auto Lift and Auto Blip step aside for a driver that asks the gears, the auto clutch too when it works the clutch. */
+static void takes_say(const StepCar *e, uint32_t takes) {
+    const char *what;
+    if (takes == e->takes) return;
+    if (!(takes & PHYS_TAKE_GEAR))
+        what = takes & PHYS_TAKE_CMD ? "the driver gives the controls (the aids stay)" :
+               "the driver gives the controls back: the automatic aids return";
+    else if (takes & PHYS_TAKE_CLUTCH)
+        what = "the driver takes the gears and the clutch: the automatic box, Auto Lift, Auto Blip and the auto clutch "
+               "step aside";
+    else
+        what = "the driver takes the gears: the automatic box, Auto Lift and Auto Blip step aside; the auto clutch stays";
+    plugin_say("%s: car %d: %s", path_base(g_lib_path), e->slot, what);
+}
+
+/* Before the step: the controls of it. With AI_PLUGIN_CAP_CONTROL the plugin is asked (the stock controller's commands
+   given it, that it sees what it overrides); the fields it sets are taken into the copy the step consumes, the rest
+   held, and the latch of what it takes over kept for the aid levels and the command path. A non-zero answer hands the
+   car back (failed: the hook cleared, the stock controller's own commands apply untouched). The merged commands are
+   captured for the snapshot's applied echo, whether or not the plugin wrote. The car's physics clock is noted too: at
+   its first step since it was told the zero its steps are counted from, at its first step in the AI's pass the start
+   of its call. */
 static void step_before(void *ctx, int id, PhysInput *in, double t) {
     StepCar *e = step_car(id);
     (void)ctx;
-    (void)in;
     if (!e) return;
     if (!e->started) {
         e->started = 1;
@@ -301,6 +345,49 @@ static void step_before(void *ctx, int id, PhysInput *in, double t) {
         e->t_call = t;
     }
     e->t_step = t;
+    e->applied_set = 0;
+    if ((g_caps & AI_PLUGIN_CAP_CONTROL) && !g_failed) {
+        AiPluginControl ctl;
+        uint32_t takes;
+        int code, gear;
+        memset(&ctl, 0, sizeof(ctl));
+        ctl.struct_size = (uint32_t)sizeof(ctl);
+        ctl.abi_version = AI_PLUGIN_ABI_VERSION;
+        ctl.slot = e->slot;
+        ctl.steer = in->steer;
+        ctl.throttle = in->throttle;
+        ctl.brake = in->brake;
+        ctl.clutch = in->clutch;
+        ctl.handbrake = in->handbrake;
+        ctl.gear = in->direct_on ? in->direct : in->select_gear;
+        code = g_api.car_control(g_plugin, e->slot, &ctl);
+        if (code) {
+            failed(e->slot, "its controls before a step of its physics not taken", code);
+            return;
+        }
+        takes = (ctl.set ? PHYS_TAKE_CMD : 0) |
+                ((ctl.set & (AI_PLUGIN_CTRL_GEAR | AI_PLUGIN_CTRL_CLUTCH)) ? PHYS_TAKE_GEAR : 0) |
+                ((ctl.set & AI_PLUGIN_CTRL_CLUTCH) ? PHYS_TAKE_CLUTCH : 0);
+        takes_say(e, takes);
+        e->takes = takes;
+        e->applied_set = ctl.set;
+        if (ctl.set & AI_PLUGIN_CTRL_STEER) in->steer = ctl.steer;
+        if (ctl.set & AI_PLUGIN_CTRL_THROTTLE) in->throttle = ctl.throttle;
+        if (ctl.set & AI_PLUGIN_CTRL_BRAKE) in->brake = ctl.brake;
+        if (ctl.set & AI_PLUGIN_CTRL_CLUTCH) in->clutch = ctl.clutch;
+        if (ctl.set & AI_PLUGIN_CTRL_HANDBRAKE) in->handbrake = ctl.handbrake;
+        if (ctl.set & AI_PLUGIN_CTRL_GEAR) {
+            gear = ctl.gear < -1 ? -1 : ctl.gear > PHYS_GEARS_MAX ? PHYS_GEARS_MAX : ctl.gear;
+            in->direct_on = 1;
+            in->direct = (signed char)gear;
+        }
+    }
+    e->applied[0] = in->steer;
+    e->applied[1] = in->throttle;
+    e->applied[2] = in->brake;
+    e->applied[3] = in->clutch;
+    e->applied[4] = in->handbrake;
+    e->applied_gear = in->direct_on ? in->direct : in->select_gear;
 }
 
 /* After the step: the snapshot, numbered from the car's physics clock alone, nothing counted. The step's length h is
@@ -317,6 +404,7 @@ static void step_after(void *ctx, int id, double t) {
     int code;
     (void)ctx;
     if (!e || !e->started || g_failed) return;
+    if (!(g_caps & AI_PLUGIN_CAP_STEP)) return; /* a driver that asks the controls only takes no snapshots */
     h = t - e->t_step;
     if (!(h > 0)) return;
     /* (each to the nearest whole: + 0.5, the positive number's whole part) */
@@ -326,12 +414,122 @@ static void step_after(void *ctx, int id, double t) {
     if (!(hz >= 1 && hz < 1e6) || !(n >= 1 && n < 9.0e15) || !(k >= 1 && k < 1e6)) return;
     snapshot_of(&s, e->slot, (uint64_t)n, (uint32_t)hz,
                 g_tick_clock + (double)(uint32_t)k / (double)(uint32_t)hz);
+    /* The applied echo: the commands the step consumed (captured before it), the plugin's where it set them. */
+    s.applied_set = e->applied_set;
+    s.applied_steer = e->applied[0];
+    s.applied_throttle = e->applied[1];
+    s.applied_brake = e->applied[2];
+    s.applied_clutch = e->applied[3];
+    s.applied_handbrake = e->applied[4];
+    s.applied_gear_request = e->applied_gear;
     code = g_api.car_step(g_plugin, &s);
     if (code) failed(e->slot, "its state after a step of its physics not taken", code);
 }
 
 void ai_plugin_set_log(void (*fn)(const char *line)) {
     g_log = fn;
+}
+
+/* The track as the engine's parsed waypoints (AiPluginTrack), filled at the session's beginning from the AIW the
+   session loaded (track_line, track_ai): the merged truth the game's AI drives on, not the file's text. The points'
+   buffer is kept from session to session, grown as a track needs; the plugin is given it for the call only. */
+static AiPluginTrack g_track;
+static AiPluginTrackPoint *g_track_pts;
+static int g_track_cap;
+
+static void track_take(void) {
+    int n = track_line_count(), i;
+    TrackAi ai;
+    memset(&g_track, 0, sizeof(g_track));
+    g_track.struct_size = (uint32_t)sizeof(g_track);
+    g_track.abi_version = AI_PLUGIN_ABI_VERSION;
+    if (n <= 0) return; /* no track or no AIW (a network session): the session is given none */
+    if (n > g_track_cap) {
+        AiPluginTrackPoint *grown = realloc(g_track_pts, (size_t)n * sizeof(*grown));
+        if (!grown) return;
+        g_track_pts = grown;
+        g_track_cap = n;
+    }
+    for (i = 0; i < n; i++) {
+        TrackPoint p;
+        AiPluginTrackPoint *q = &g_track_pts[i];
+        track_line(i, &p);
+        q->struct_size = (uint32_t)sizeof(*q);
+        q->abi_version = AI_PLUGIN_ABI_VERSION;
+        q->x = p.x; q->y = p.y; q->z = p.z;
+        q->along = p.along;
+        q->next = p.next; q->prev = p.prev;
+        q->link = p.link; q->pit_to = p.pit_to; q->branch = p.branch;
+        q->dry = p.dry; q->wet = p.wet;
+        q->in_lat = p.in_lat; q->out_lat = p.out_lat;
+        q->width_l = p.width_l; q->width_r = p.width_r;
+        q->far_l = p.far_l; q->far_r = p.far_r;
+        q->cut_l = p.cut_l; q->cut_r = p.cut_r;
+        q->coll_l = p.coll_l; q->coll_r = p.coll_r;
+        q->nx = p.nx; q->ny = p.ny; q->nz = p.nz;
+        q->path0 = p.path0; q->groove_lat = p.groove_lat; q->galpha = p.galpha;
+        q->locked = p.locked; q->wpse = p.wpse;
+    }
+    track_ai(&ai);
+    g_track.point_count = n;
+    g_track.pitlanes = track_pitlanes();
+    g_track.lap_length = track_lap_length();
+    g_track.worst = ai.worst; g_track.mid = ai.mid; g_track.best = ai.best;
+    g_track.range = ai.range; g_track.slow = ai.slow; g_track.lane = ai.lane;
+    g_track.stiff[0] = ai.stiff[0]; g_track.stiff[1] = ai.stiff[1]; g_track.stiff[2] = ai.stiff[2];
+    g_track.fuel_use = ai.fuel_use;
+    g_track.lines = ai.lines; g_track.pit_path = ai.pit_path;
+    g_track.points = g_track_pts;
+}
+
+/* The car's merged data (AiPluginVehicle) from the physics' reader of its saved state (phys_veh_data), for the call
+   only. The groups are valid as the reader fills them; the engine's curve only when it has points. */
+static void vehicle_of(AiPluginVehicle *v, const PhysVehData *d, int slot) {
+    int i;
+    memset(v, 0, sizeof(*v));
+    v->struct_size = (uint32_t)sizeof(*v);
+    v->abi_version = AI_PLUGIN_ABI_VERSION;
+    v->slot = slot;
+    v->valid = AI_PLUGIN_VEH_STATIC | AI_PLUGIN_VEH_GEARBOX | AI_PLUGIN_VEH_AERO | AI_PLUGIN_VEH_TYRE |
+               AI_PLUGIN_VEH_BRAKE;
+    if (d->curve_n > 0) v->valid |= AI_PLUGIN_VEH_ENGINE;
+    v->mass_kg = d->mass_kg;
+    v->gear_count = d->gear_count;
+    for (i = 0; i < (int)AI_PLUGIN_MAX_GEARS; i++) v->gear_ratio[i] = d->gear_ratio[i];
+    v->final_drive = d->final_drive;
+    v->steer_lock_rad = d->steer_lock_rad;
+    v->wheelbase_m = d->wheelbase_m;
+    v->track_front_m = d->track_front_m;
+    v->track_rear_m = d->track_rear_m;
+    v->cog_height_m = d->cog_height_m;
+    for (i = 0; i < 3; i++) v->body_center[i] = d->body_center[i];
+    v->rev_limit_rpm = d->rev_limit_rpm;
+    v->radius_fl = d->radius[0];
+    v->radius_fr = d->radius[1];
+    v->radius_rl = d->radius[2];
+    v->radius_rr = d->radius[3];
+    v->curve_n = (uint16_t)d->curve_n;
+    for (i = 0; i < d->curve_n; i++) {
+        v->curve_rpm[i] = d->curve_rpm[i];
+        v->curve_torque[i] = d->curve_torque[i];
+        v->curve_back[i] = d->curve_back[i];
+    }
+    v->semi_automatic = d->semi_automatic;
+    v->clutch_present = d->clutch_present;
+    v->upshift_delay_s = d->upshift_delay_s;
+    v->downshift_delay_s = d->downshift_delay_s;
+    v->aero_drag_base = d->aero_drag_base;
+    for (i = 0; i < 18; i++) v->aero_vec[i] = d->aero_vec[i];
+    for (i = 0; i < 3; i++) v->load_sens[i] = d->load_sens[i];
+    v->dry_lat_long[0] = d->dry_lat_long[0];
+    v->dry_lat_long[1] = d->dry_lat_long[1];
+    v->slip_peak_lat = d->slip_peak_lat;
+    v->slip_peak_long = d->slip_peak_long;
+    v->slip_at_peak = d->slip_at_peak;
+    v->rolling_resistance = d->rolling_resistance;
+    for (i = 0; i < 4; i++) v->brake_torque[i] = d->brake_torque[i];
+    v->brake_torque_ai_present = d->brake_torque_ai_present;
+    v->brake_press_max = d->brake_press_max;
 }
 
 void ai_plugin_start(void) {
@@ -345,7 +543,7 @@ void ai_plugin_start(void) {
     memset(&host, 0, sizeof(host));
     host.struct_size = (uint32_t)sizeof(host);
     host.abi_version = AI_PLUGIN_ABI_VERSION;
-    host.capabilities = AI_PLUGIN_CAP_STEP;
+    host.capabilities = AI_PLUGIN_CAP_STEP | AI_PLUGIN_CAP_CONTROL | AI_PLUGIN_CAP_DATA;
     host.max_cars = (uint32_t)g_cap;
     host.log_dir = settings_string("External AI Plugin Log", "");
     host.log_line = plugin_log;
@@ -353,6 +551,8 @@ void ai_plugin_start(void) {
     session.struct_size = (uint32_t)sizeof(session);
     session.abi_version = AI_PLUGIN_ABI_VERSION;
     session.id = ++g_session_id;
+    track_take();
+    session.track = g_track.point_count ? &g_track : 0;
     memset(&instance, 0, sizeof(instance));
     code = g_api.session_begin(&host, &session, &instance);
     if (code || instance.struct_size != sizeof(instance) || !instance.plugin) {
@@ -373,15 +573,21 @@ void ai_plugin_start(void) {
                    path, session.id);
         return;
     }
+    if ((instance.capabilities & AI_PLUGIN_CAP_CONTROL) && !g_api.car_control) {
+        g_api.session_end(instance.plugin);
+        plugin_say("%s: session %u not begun: the plugin asks for the controls and has not the call that gives them",
+                   path, session.id);
+        return;
+    }
     g_plugin = instance.plugin;
     g_caps = instance.capabilities;
     plugin_say("%s: session %u begun: the plugin receives, the AI stays the port's own", path, session.id);
-    if (g_caps & AI_PLUGIN_CAP_STEP) {
+    if (g_caps & (AI_PLUGIN_CAP_STEP | AI_PLUGIN_CAP_CONTROL)) {
         /* The steps are those of the cars on the player's model: with ~AI Player Physics off in this session (or in
            a network session, where it is off) there are none, and the plugin is told the session and its cars
-           only. */
+           only. The hook is set for the steps (CAP_STEP) or the controls before them (CAP_CONTROL), or both. */
         if (g_ai_full) {
-            static const PhysStepHook hook = {step_before, step_after, 0};
+            static const PhysStepHook hook = {step_before, step_after, 0, step_aids};
             phys_set_step_hook(&hook);
             g_hooked = 1;
         } else {
@@ -399,6 +605,8 @@ void ai_plugin_end(void) {
 
 void ai_plugin_add(const Bot *b) {
     AiPluginCar car;
+    AiPluginVehicle veh;
+    PhysVehData vd;
     int code;
     if (!g_plugin || g_failed) return;
     memset(&car, 0, sizeof(car));
@@ -409,6 +617,12 @@ void ai_plugin_add(const Bot *b) {
     car.vehicle_file = b->veh_file;
     car.upgrade_code = b->up_has ? b->up_code : 0;
     car.upgrade_code_size = b->up_has ? (uint32_t)sizeof(b->up_code) : 0;
+    /* The car's merged data, read from its saved state (the car is planted and captured before it is told): the
+       engine's exact current values, its upgrades and setup applied. For the call only. */
+    if ((g_caps & AI_PLUGIN_CAP_DATA) && b->car && phys_veh_data(b->car, &vd)) {
+        vehicle_of(&veh, &vd, b->slot);
+        car.vehicle_data = &veh;
+    }
     code = g_api.car_add(g_plugin, &car);
     if (code) {
         failed(b->slot, "not taken as a car of the session", code);

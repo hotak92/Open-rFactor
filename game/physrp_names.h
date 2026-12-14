@@ -652,6 +652,7 @@
 #define phys_up_survey rp_phys_up_survey
 #define phys_upgrade_note rp_phys_upgrade_note
 #define phys_upshift_rpm rp_phys_upshift_rpm
+#define phys_veh_data rp_phys_veh_data
 #define phys_veh_levels rp_phys_veh_levels
 #define phys_vehicle_removed rp_phys_vehicle_removed
 #define phys_wake rp_phys_wake
